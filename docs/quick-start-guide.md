@@ -45,7 +45,7 @@ from pathlib import Path
 
 import mlflow
 
-artifacts = Path(os.environ["MLOPS_DEMO_DIR"]) / "artifacts"
+artifacts = Path(os.environ["MLOPS_DEMO_DIR"]).resolve() / "artifacts"
 artifacts.mkdir()
 mlflow.create_experiment("quickstart", artifact_location=artifacts.as_uri())
 print(f"Resultados en: {artifacts.parent}")
@@ -86,7 +86,7 @@ poetry run python -m src.cli step evaluate \
   --model-uri "$(cat "$MLOPS_DEMO_DIR/outputs/model-uri.txt")" \
   --test-data "$MLOPS_DEMO_DIR/split/test.parquet" \
   --model-name quickstart-classifier \
-  --min-score 0.70 \
+  --min-score 0.0 \
   --outputs-dir "$MLOPS_DEMO_DIR/outputs"
 
 cat "$MLOPS_DEMO_DIR/outputs/evaluation-metrics.json"
@@ -101,8 +101,9 @@ else
 fi
 ```
 
-El umbral `0.70` es ilustrativo para estos datos sintéticos; la métrica principal de clasificación es
-`f1_score` ponderado. En un experimento real debes definir el umbral según el problema.
+`create-sample` genera etiquetas aleatorias, así que este ejemplo comprueba el flujo y usa un umbral
+`0.0`; no demuestra calidad predictiva. La métrica principal de clasificación es `f1_score` ponderado.
+Para un problema real, usa datos representativos y define un umbral de aceptación adecuado.
 `evaluate` escribe la decisión y puede terminar correctamente aunque rechace el modelo.
 `register` no comprueba esa decisión: por eso el bloque anterior condiciona explícitamente el registro.
 No continúes con la inferencia si no se creó `outputs/model-version.txt`.

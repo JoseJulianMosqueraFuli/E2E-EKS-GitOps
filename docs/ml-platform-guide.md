@@ -3,7 +3,7 @@
 [Índice de documentación](README.md) · [Inicio rápido local](quick-start-guide.md) · [Dependencias e imágenes](../ml-platform/README.md)
 
 Esta guía explica el código de `ml-platform/`, sus contratos y cómo ampliarlo. Para una primera
- ejecucción, sigue el [inicio rápido](quick-start-guide.md): crea datos, entrena, evalúa y predice con
+ejecución, sigue el [inicio rápido](quick-start-guide.md): crea datos, entrena, evalúa y predice con
 un registro MLflow local. Todos los comandos de esta guía parten de `ml-platform/`.
 
 El flujo de entrenamiento validado en kind usa `src.cli step`. El despliegue completo en AWS y

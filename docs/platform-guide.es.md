@@ -108,7 +108,7 @@ los comandos del operador requieren un perfil/sesión AWS autorizado y acceso de
 | Argo Workflows     | v4.0.13     | Orquestación del pipeline                                  |
 | Kubeflow Pipelines | 2.17.2      | Opcional                                                   |
 
-Estas versiones describen la configuración del repositorio; el lockfile registra las versiones exactas de Python.
+Estas versiones describen la configuración del repositorio; el lockfile registra las versiones exactas de las dependencias Python.
 
 > Lista completa de dependencias y extras en [`ml-platform/pyproject.toml`](../ml-platform/pyproject.toml). `poetry install -E dev` instala
 > todo lo necesario para los tests; la imagen de contenedor instala solo las dependencias core.
@@ -190,7 +190,7 @@ La [arquitectura detallada](architecture/implementation.md) explica las responsa
 .
 ├── infra/                    # Infraestructura Terraform
 │   ├── modules/              # Módulos de infraestructura e identidad de workloads
-│   └── environments/         # Configs por ambiente (dev, staging, prod)
+│   └── environments/         # Base de cuenta + dev, staging, prod
 ├── k8s/                      # Manifiestos Kubernetes
 │   ├── mlops-stack/          # MLflow, KServe, monitoreo (overlays)
 │   └── security/             # Istio mTLS, políticas Gatekeeper
@@ -207,6 +207,7 @@ La [arquitectura detallada](architecture/implementation.md) explica las responsa
 │   │   ├── networking/       # Ingress, Istio, Network Policies
 │   │   ├── security/         # RBAC, IRSA, Pod Security
 │   │   └── sources/          # Fuentes Git y Helm
+│   ├── platform/             # Plantillas de configuración AWS/Flux
 │   ├── scripts/              # Automatización (install, promote, validate)
 │   └── tests/                # Tests property-based (Hypothesis)
 ├── ml-platform/              # Código ML y pipelines
