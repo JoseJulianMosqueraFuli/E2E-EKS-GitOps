@@ -8,13 +8,11 @@ metadata:
     app.kubernetes.io/component: network-policy
 spec:
   podSelector:
-    matchLabels:
-      app.kubernetes.io/name: mlflow
+    matchLabels: {}
   policyTypes:
   - Ingress
   - Egress
   ingress:
-  # Allow ingress from Argo Workflows namespace (tracking API + direct artifact upload to MinIO)
   - from:
     - namespaceSelector:
         matchLabels:
@@ -24,15 +22,22 @@ spec:
       port: 5000
     - protocol: TCP
       port: 9000
-  # Allow ingress from monitoring namespace for metrics scraping
   - from:
     - namespaceSelector:
         matchLabels:
           kubernetes.io/metadata.name: monitoring
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kubeflow
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: kserve
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: istio-system
     ports:
     - protocol: TCP
       port: 5000
-  # Allow ingress from models namespace for model serving (registry + artifact download)
   - from:
     - namespaceSelector:
         matchLabels:
@@ -42,7 +47,6 @@ spec:
       port: 5000
     - protocol: TCP
       port: 9000
-  # Allow internal communication within mlflow namespace
   - from:
     - podSelector: {}
     ports:
@@ -53,7 +57,6 @@ spec:
     - protocol: TCP
       port: 9000
   egress:
-  # Allow egress to PostgreSQL within the same namespace
   - to:
     - podSelector:
         matchLabels:
@@ -61,7 +64,6 @@ spec:
     ports:
     - protocol: TCP
       port: 5432
-  # Allow egress to MinIO (S3-compatible) within the same namespace
   - to:
     - podSelector:
         matchLabels:
@@ -69,7 +71,6 @@ spec:
     ports:
     - protocol: TCP
       port: 9000
-  # Allow DNS resolution (CoreDNS in kube-system)
   - to:
     - namespaceSelector:
         matchLabels:
@@ -82,13 +83,9 @@ spec:
       port: 53
     - protocol: TCP
       port: 53
-  # Allow egress to VPC CIDR for AWS VPC endpoints (S3, ECR, Secrets Manager, etc.)
-  # Restrict this to your actual VPC CIDR in production, e.g. 10.0.0.0/16
   - to:
     - ipBlock:
         cidr: 10.0.0.0/8
     ports:
     - protocol: TCP
       port: 443
-    - protocol: TCP
-      port: 80

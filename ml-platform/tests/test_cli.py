@@ -145,7 +145,9 @@ class TestCLI:
             assert run.info.experiment_id == experiment.experiment_id
             assert run.info.status == "FINISHED"
             assert run.data.metrics["final_features"] == expected_features
-            saved_config = yaml.safe_load((tmp_path / "artifacts" / f"config_{run_id}.yaml").read_text())
+            saved_config = yaml.safe_load(
+                (tmp_path / "artifacts" / f"config_{run_id}.yaml").read_text()
+            )
             assert saved_config["preprocessing"]["numeric_strategy"] == "robust"
             assert saved_config["preprocessing"]["feature_selection"] == {
                 "enabled": selection_enabled,

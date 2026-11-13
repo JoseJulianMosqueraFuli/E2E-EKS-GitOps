@@ -14,14 +14,6 @@ patches:
       metadata:
         name: removed-in-kind
   - target:
-      group: monitoring.coreos.com
-    patch: |-
-      $patch: delete
-      apiVersion: monitoring.coreos.com/v1
-      kind: ServiceMonitor
-      metadata:
-        name: removed-in-kind
-  - target:
       group: autoscaling
       kind: HorizontalPodAutoscaler
     patch: |-

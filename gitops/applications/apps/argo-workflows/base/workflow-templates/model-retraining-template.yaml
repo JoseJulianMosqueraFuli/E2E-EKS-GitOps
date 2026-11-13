@@ -9,6 +9,9 @@ metadata:
 spec:
   entrypoint: model-retraining
   serviceAccountName: argo-workflow
+  synchronization:
+    mutexes:
+    - name: "model-{{workflow.parameters.model-name}}"
 
   arguments:
     parameters:

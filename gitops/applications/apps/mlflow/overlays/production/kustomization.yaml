@@ -276,9 +276,20 @@ replacements:
     options:
       delimiter: /
       index: 2
+- source:
+    kind: ConfigMap
+    name: platform-resources
+    fieldPath: data.MLFLOW_TRACKING_URI
+  targets:
+  - select:
+      kind: ConfigMap
+      name: mlflow-config
+    fieldPaths:
+    - data.tracking_uri
 configMapGenerator:
 - name: platform-resources
   literals:
+  - MLFLOW_TRACKING_URI=http://prod-mlflow-server.mlflow:5000
   - ARTIFACT_BUCKET=mlops-prod-model-artifacts-AWS_ACCOUNT_ID-AWS_REGION
   - CURATED_BUCKET=mlops-prod-curated-data-AWS_ACCOUNT_ID-AWS_REGION
   - BACKUP_BUCKET=mlops-prod-backups-AWS_ACCOUNT_ID-AWS_REGION

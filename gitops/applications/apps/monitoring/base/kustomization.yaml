@@ -10,7 +10,6 @@ resources:
   - serviceaccount.yaml
   - alertmanager-config.yaml
   - argocd-notifications.yaml
-  - mlops-alerts.yaml
   - prometheus-alerts.yaml
   - evidently-monitoring.yaml
   - drift-cronjob.yaml

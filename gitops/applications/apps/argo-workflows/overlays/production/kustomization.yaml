@@ -553,9 +553,25 @@ replacements:
       name: data-validation-template
     fieldPaths:
     - spec.templates.[name=data-validation].inputs.parameters.[name=target-column].default
+- source:
+    kind: ConfigMap
+    name: platform-resources
+    fieldPath: data.MLFLOW_TRACKING_URI
+  targets:
+  - select:
+      kind: WorkflowTemplate
+      name: (ml-pipeline|model-training|model-deployment|model-retraining)-template
+    fieldPaths:
+    - spec.arguments.parameters.[name=mlflow-tracking-uri].value
+  - select:
+      kind: WorkflowTemplate
+      name: model-deployment-template
+    fieldPaths:
+    - spec.templates.[name=model-deployment].inputs.parameters.[name=mlflow-tracking-uri].default
 configMapGenerator:
 - name: platform-resources
   literals:
+  - MLFLOW_TRACKING_URI=http://prod-mlflow-server.mlflow:5000
   - ARTIFACT_BUCKET=mlops-prod-model-artifacts-AWS_ACCOUNT_ID-AWS_REGION
   - CURATED_BUCKET=mlops-prod-curated-data-AWS_ACCOUNT_ID-AWS_REGION
   - BACKUP_BUCKET=mlops-prod-backups-AWS_ACCOUNT_ID-AWS_REGION

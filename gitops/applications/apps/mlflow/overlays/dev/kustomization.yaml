@@ -212,9 +212,20 @@ replacements:
       name: postgres-backup
     fieldPaths:
     - spec.jobTemplate.spec.template.spec.containers.[name=postgres-backup].env.[name=S3_BACKUP_BUCKET].value
+- source:
+    kind: ConfigMap
+    name: platform-resources
+    fieldPath: data.MLFLOW_TRACKING_URI
+  targets:
+  - select:
+      kind: ConfigMap
+      name: mlflow-config
+    fieldPaths:
+    - data.tracking_uri
 configMapGenerator:
 - name: platform-resources
   literals:
+  - MLFLOW_TRACKING_URI=http://dev-mlflow-server.mlflow:5000
   - ARTIFACT_BUCKET=mlops-dev-model-artifacts-AWS_ACCOUNT_ID-AWS_REGION
   - CURATED_BUCKET=mlops-dev-curated-data-AWS_ACCOUNT_ID-AWS_REGION
   - BACKUP_BUCKET=mlops-dev-backups-AWS_ACCOUNT_ID-AWS_REGION

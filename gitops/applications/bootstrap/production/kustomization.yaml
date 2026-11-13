@@ -1,14 +1,14 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
-- ../..
+- ../../projects
 patches:
 - target:
     kind: ApplicationSet
     name: mlops-applications
   patch: |
     - op: remove
-      path: /spec/generators/2
+      path: /spec/generators/1
     - op: remove
       path: /spec/generators/0
     - op: replace

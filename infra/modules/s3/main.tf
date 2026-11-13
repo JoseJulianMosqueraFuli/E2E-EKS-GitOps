@@ -155,18 +155,7 @@ resource "aws_s3_bucket_policy" "default_security" {
             "aws:SecureTransport" = "false"
           }
         }
-      },
-      {
-        Sid       = "DenyUnencryptedObjectUploads"
-        Effect    = "Deny"
-        Principal = "*"
-        Action    = "s3:PutObject"
-        Resource  = "${aws_s3_bucket.buckets[each.key].arn}/*"
-        Condition = {
-          StringNotEquals = {
-            "s3:x-amz-server-side-encryption" = "aws:kms"
-          }
-        }
+
       }
     ]
   })

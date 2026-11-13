@@ -6,7 +6,6 @@ metadata:
 
 resources:
   - aws-load-balancer-controller
-  - ebs-csi-driver
   - cluster-autoscaler
   - cert-manager
   - storage-classes

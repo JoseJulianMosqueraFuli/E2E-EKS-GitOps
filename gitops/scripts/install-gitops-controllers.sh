@@ -75,7 +75,7 @@ case "${1:-install}" in
     ;;
   applications)
     verify_installation
-    kc apply -k "$GITOPS_DIR/applications/projects/overlays/$ENVIRONMENT"
+    kc apply -k "$GITOPS_DIR/applications/bootstrap/$ENVIRONMENT"
     ;;
   verify) verify_installation ;;
   *) echo "Usage: $0 [install|flux|argocd|reconcile|applications|verify]" >&2; exit 1 ;;
