@@ -2,17 +2,55 @@
 
 [← Documentation index](README.md)
 
-Failures found while making the kind E2E test pass in GitHub Actions, with their cause and fix.
-Each entry links the change that fixed it, so the same symptom can be traced quickly.
+Start with the failing layer, then use the symptom tables below. The first table covers deployment
+blockers identified by static inspection; later tables record failures observed during kind E2E work.
+The [backlog](project/backlog.md) remains the source of truth for resolution and runtime verification.
 
 ## Where to look first
 
 - **E2E artifacts:** the `chaos-kind-evidence` artifact of each `E2E (kind)` run keeps pods, events,
-  workflows, Litmus resources and container logs for 14 days.
+  workflows, Litmus resources and container logs. `serving-kind-evidence` retains serving diagnostics.
+  Both have 14-day retention and are uploaded when files were produced; an early failure can leave
+  no artifact. Start with the first failed workflow step and its log.
 - **Smoke test output:** on failure, `scripts/e2e/kind-smoke.sh` prints a pod summary
   (`scripts/e2e/pod_summary.py`) with restarts, waiting reasons and termination reasons.
 - **Chaos workflows:** `scripts/e2e/kind-chaos.sh` prints the failed nodes, pod status and the last log
   lines of each workflow pod when a workflow ends in an unexpected phase or times out.
+
+## Before debugging a first AWS deployment
+
+These are expected failure modes from the recorded audit, not new observations from EKS.
+Do not rerun `apply` or change a live resource to work around them without fixing its canonical source.
+
+| Symptom | Check in the repository | Tracked work |
+|---|---|---|
+| Flux cannot fetch dev, or ArgoCD cannot generate manifests | Git branch selected by the dev Flux source and ApplicationSet must exist on origin | #84 |
+| ArgoCD controller installation or infrastructure sync fails at the Ingress | `${CERTIFICATE_ARN}` and `${DOMAIN_NAME}` remain unresolved in the controller manifests | #85 |
+| ArgoCD cannot find a destination cluster, or generates unwanted environments/apps | Register the named cluster and scope the ApplicationSet before applying it | #86 |
+| PostgreSQL, artifact gateway or monitoring PVCs remain `Pending` | `gp3` is referenced but not declared; EBS CSI also has duplicate owners | #67, #87 |
+| Sync reports no match for `ServiceMonitor` or `PrometheusRule` | Those resources require Prometheus Operator CRDs, which the current bootstrap does not install | #88 |
+| Pipeline or backup uploads return S3 `AccessDenied` | The bucket policy denies uploads without an SSE header even though default encryption is configured | #89 |
+| Predictor cannot reach MLflow with NetworkPolicies enabled | Check policy ownership and whether selectors match actual server pod labels | #90 |
+| Repeating ECR publication fails on an existing tag | The publishing workflow must handle immutable tags | #91 |
+| Workflow cannot resolve the default MLflow hostname | Service names have environment prefixes; WorkflowTemplate defaults still use the unprefixed name | #97 |
+
+Bootstrap prerequisites and commands are in [GitOps setup](../gitops/SETUP.md). For an existing
+cluster, these read-only commands help locate the failing layer; inspect the context first:
+
+```bash
+kubectl config current-context
+kubectl get gitrepositories,kustomizations -n flux-system
+kubectl get applications -n argocd
+kubectl get pods,svc,pvc -n mlflow
+kubectl get inferenceservices,pods -n models
+kubectl get storageclasses
+kubectl get events -n mlflow --sort-by=.lastTimestamp
+```
+
+An unknown resource type indicates that its CRD may not be installed. Use the names returned by
+`kubectl get` for subsequent `describe`, `logs` or port-forward commands: overlays can prefix Services
+and Deployments with `dev-`, `staging-` or `prod-`. A successful Kustomize render cannot detect missing
+controllers, provision storage or verify network connectivity.
 
 ## MLflow
 
