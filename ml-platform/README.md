@@ -3,16 +3,33 @@
 Python components for training, inference, feature management, data validation and model monitoring.
 Supports Python 3.11–3.14; ML CI and container images use Python 3.14.10.
 
+[Documentation index](../docs/README.md) · [Local walkthrough (Español)](../docs/quick-start-guide.md) · [ML development guide](../docs/ml-platform-guide.md)
+
 ## Local setup
 
-Run from this directory:
+Install Python and Poetry, then run from `ml-platform/`. Select an installed interpreter in the
+supported range; Python 3.15 is not supported by this project's dependency declarations.
 
 ```bash
 poetry env use python3.14
-poetry install -E dev            # or: python -m pip install -e '.[dev]'
+poetry install -E dev
 poetry run python -m src.cli create-sample data/sample.csv --n-samples 1000
+poetry run python -m src.cli step --help
+```
+
+Follow the [local walkthrough](../docs/quick-start-guide.md) to train, evaluate, register and predict
+with an isolated SQLite registry and local artifacts. It uses the same `step` commands as Argo and
+requires no AWS account or cluster. Python imports start with `src`, not `ml_platform.src`.
+
+For contributor checks, install the `dev` extra and run:
+
+```bash
 poetry run pytest tests/ -v
 ```
+
+Use the committed `poetry.lock` for reproducible development. `package-mode = false` means Poetry
+installs dependencies without installing the project as a package, so use `python -m src.cli` from
+this directory. An editable pip install is a separate packaging option and does not consume this lockfile.
 
 ## Dependencies and extras
 
@@ -59,6 +76,7 @@ temporary stores and verify actual historical and online feature values. See
 
 Each Argo task runs one step inside the `mlops-platform` image. Inputs and outputs are URIs
 (local paths or `s3://`); outputs for Argo are written as files in `--outputs-dir`.
+Choose an explicit output directory when running locally; the CLI default is `/tmp`.
 
 | Command | Does | Writes |
 |---------|------|--------|
@@ -73,6 +91,14 @@ Each Argo task runs one step inside the `mlops-platform` image. Inputs and outpu
 | `step chaos-canary` | Creates or verifies an MLflow parameter and artifact across a fault | `canary-run-id.txt` during preparation |
 | `step backup-db` / `step restore-db` | Backs up PostgreSQL to S3 or restores into a separate empty database | Backup key or restore status |
 | `step notify` | Logs the deployment outcome and optionally sends the configured webhook | Notification status |
+
+`evaluate` reports a rejection through `model-approved.txt`; a successful command exit does not
+mean the candidate passed. `register` changes the alias without reading that file. Argo's workflow
+conditions enforce the gate; local callers must check the decision before registering.
+
+The `step` commands use CLI options and MLflow environment variables, rather than the YAML
+configuration consumed by the separate `train` command. See [configuration boundaries](../docs/ml-platform-guide.md#configuración)
+before adapting existing examples.
 
 The same code runs locally, on kind with an S3-compatible gateway (`AWS_ENDPOINT_URL`, `MLFLOW_S3_ENDPOINT_URL`) and on EKS
 with IRSA. Implementation: `src/pipelines/steps.py` and `src/pipelines/serving.py`; tests:

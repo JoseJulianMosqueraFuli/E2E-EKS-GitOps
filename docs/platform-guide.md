@@ -4,9 +4,16 @@ Architecture, components, setup, command reference, delivery workflows, and oper
 
 [Brief overview](../README.md) · [Documentation index](README.md) · [Español](platform-guide.es.md)
 
-The training, evaluation, and registration flow has passed the kind E2E test in GitHub Actions.
-The first full AWS deployment is pending. Check the [backlog](project/backlog.md) before deploying.
-Start with GitHub Actions; the Python setup below is optional and does not require a local cluster.
+The repository contains a reference implementation under active development. The
+[backlog](project/backlog.md) records the evidence: training, evaluation, registration, PostgreSQL
+backup/restore, and Chaos passed in kind; model serving still needs a successful rerun (#52).
+The first full AWS deployment is pending, with known bootstrap blockers (#84–#91).
+
+| Your goal | Start with | Result |
+|---|---|---|
+| Check a change | [GitHub Actions](#start-here-github-actions) | CI results without creating AWS infrastructure |
+| Train a model locally | [Python development](#option-a-python-development-optional-no-local-cluster) | Local data, model artifacts and predictions |
+| Prepare an AWS environment | [AWS deployment preparation](#option-b-aws-deployment-preparation) | Reviewed configuration and an explicit deployment plan |
 
 ## Table of Contents
 
@@ -50,7 +57,7 @@ The platform connects the following stages of the ML lifecycle on Kubernetes:
 
 | Component                | Purpose                                              |
 | ------------------------ | ---------------------------------------------------- |
-| **Terraform modules**    | VPC, EKS, S3, ECR, Glue - reusable and tested        |
+| **Terraform modules**    | VPC, EKS, S3, ECR, Glue, workload IAM and ECR publishing roles |
 | **ML Platform**          | Ready-to-use models, training pipelines, CLI         |
 | **`mlops-platform` image** | One container image for every pipeline step (`step split/train/evaluate/register`) and for the model server (`step serve`) |
 | **Argo Workflows v4**    | Training pipeline with a promotion gate against the `@champion` model |
@@ -61,11 +68,16 @@ The platform connects the following stages of the ML lifecycle on Kubernetes:
 | **Evidently**            | Detect data drift automatically                      |
 | **Optional NVIDIA GPU**  | GPU node groups + GPU Operator for CUDA workloads    |
 | **Istio mTLS**           | mTLS policies; remaining coverage gaps are tracked in the backlog         |
-| **Gatekeeper/OPA**       | Admission policies, including image-tag restrictions |
+| **Gatekeeper/OPA**       | Admission policies declared; controller installation is pending (#79) |
 | **Multi-environment**    | Dev, staging, prod configs                           |
 | **CI/CD**                | GitHub Actions; inactive GitLab, CircleCI, and Jenkins configs in `ci-cd/future/` |
-| **E2E test**             | Training and registration, PostgreSQL backup/restore, and Litmus Chaos on kind, in GitHub Actions only |
+| **E2E test**             | Training, registry, PostgreSQL backup/restore, Litmus Chaos and serving checks on kind, in GitHub Actions only; see the status above |
 | **AI agent rules**       | Shared instructions in `AGENTS.md` and `.agents/`; minimal entry points for each tool |
+
+The intended ownership is Terraform → AWS resources, Flux → cluster infrastructure, and
+ArgoCD → applications. Application bases and environment overlays are the source of truth.
+Duplicate EBS CSI ownership (#67), Namespaces and NetworkPolicies (#90) still need correction;
+the layer boundaries describe the intended design, not proof that every resource already follows it.
 
 ## Prerequisites
 
@@ -75,25 +87,27 @@ The platform connects the following stages of the ML lifecycle on Kubernetes:
 | Generate an initial AWS plan | GitHub environment, AWS OIDC planning role, `AWS_PLAN_ROLE_ARN`, and `AWS_REGION`; see [Terraform CI](terraform-ci.md) |
 | Work on Python code (optional) | Git, Python 3.11–3.14, and Poetry; install the component's dependencies |
 | Operate an existing AWS environment | AWS CLI v2, an authorized AWS session, Terraform, kubectl, Kustomize, Helm, and Make on the execution host |
-| Run infrastructure integration tests | Go 1.21 and AWS access; Terratest creates real resources |
+| Run infrastructure integration tests | Go matching the test modules and CI, plus AWS access; Terratest creates real resources |
 
-Terraform roots declare `>= 1.0`; the [CI workflow](../.github/workflows/ci.yml) pins its own Terraform version.
-Use the versions pinned in the workflows and dependency files when reproducing CI.
-Configure AWS authentication on the execution host through your authorized profile/session; `aws configure`
-is the CLI configuration entry point. GitHub Actions uses OIDC rather than stored access keys.
+Use the versions pinned in [CI](../.github/workflows/ci.yml), the Dockerfiles and lockfiles when
+reproducing a check. The S3 backend procedure requires Terraform 1.11 or later for `use_lockfile`,
+even though some root declarations accept older versions. GitHub Actions uses OIDC; operator commands
+need an authorized AWS CLI profile/session and network access to the EKS API.
 
 ## Key Dependencies
 
 | Package            | Version  | Notes                                                    |
 | ------------------ | -------- | -------------------------------------------------------- |
-| MLflow             | 2.22.x   | Same version in the client (`poetry.lock`) and the server image |
-| scikit-learn       | >= 1.3   | Model training (preprocessing + model saved as one pipeline) |
+| MLflow             | 3.17.2   | Same version in the client (`poetry.lock`) and the server image |
+| scikit-learn       | >= 1.4.2   | Model training (preprocessing + model saved as one pipeline) |
 | pandas / pyarrow   | 2.x / >= 14 | CSV and Parquet, local paths or `s3://`               |
 | Great Expectations | 1.x      | Optional extra `validation`                              |
 | Evidently          | 0.7.x    | Optional extra `monitoring`                              |
-| Feast              | 0.40.x   | Optional extra `features`                                |
+| Feast              | 0.67.x   | Optional extra `features`                                |
 | Argo Workflows     | v4.0.13  | Pipeline orchestration                                   |
 | Kubeflow Pipelines | 2.17.2   | Optional                                                 |
+
+These versions describe the committed configuration; the lockfile records exact Python resolutions.
 
 > Full dependency list and extras in [`ml-platform/pyproject.toml`](../ml-platform/pyproject.toml). `poetry install -E dev` installs
 > everything needed for the test suite; the container image installs only the core dependencies.
@@ -102,82 +116,67 @@ is the CLI configuration entry point. GitHub Actions uses OIDC rather than store
 
 ### Start here: GitHub Actions
 
-1. Push a branch or open a pull request to run the applicable checks in **CI Pipeline**.
-   Terraform validation covers dev, staging, and prod without AWS credentials.
-2. Follow [Terraform CI setup](terraform-ci.md) to configure the planning role and environment variables.
-   Run **Actions → Terraform Initial Plan → Run workflow** from `main`, selecting `dev` first.
-   This plans from empty temporary state; it neither deploys resources nor compares existing infrastructure.
-3. Run **Actions → E2E (kind) → Run workflow** to build the images and exercise training,
-   evaluation, registration, and rejection of a candidate that fails the promotion gate.
-   The temporary Kubernetes cluster runs on GitHub's runner.
+1. Open a pull request against a branch covered by [CI Pipeline](../.github/workflows/ci.yml).
+   Its Terraform job checks dev, staging and prod without AWS credentials.
+2. Run **Actions → E2E (kind) → Run workflow** to exercise training, evaluation, registration,
+   backup/restore, Chaos and serving. Images and the temporary cluster run on the hosted runner.
+   Inspect the job results and retained evidence; the existence of a check does not establish a pass.
+3. When AWS planning is needed, follow [Terraform CI setup](terraform-ci.md) to configure the OIDC
+   role and GitHub environment. Run **Terraform Initial Plan** from `main`, selecting `dev` first.
+   It reads AWS discovery data and plans from empty temporary state; it does not deploy resources
+   or compare an existing deployment with its remote state.
 
-These workflows are the initial validation path. AWS deployment remains a separate, pending milestone.
+Image and E2E workflows have path filters. Documentation changes may not start them automatically;
+use their manual trigger when an integration run is required. No local Kubernetes cluster is needed.
 
 ### Option A: Python development (optional, no local cluster)
 
-Run these commands on a development host with sufficient resources. Set `TRAINING_RUN_ID` to the ID
-printed by training before using the inference example. Use feature-only data for inference; see the
-[ML guide](ml-platform-guide.md) for preparing input data and configuration.
+With Git, a supported Python interpreter and Poetry installed:
 
 ```bash
 git clone https://github.com/JoseJulianMosqueraFuli/E2E-EKS-GitOps.git
 cd E2E-EKS-GitOps/ml-platform
-
-# Install with Poetry (recommended)
-pip install poetry
 poetry install -E dev
-
-# Create sample data and train
-poetry run python -m src.cli create-sample data/sample.csv --n-samples 1000
-poetry run python -m src.cli train data/sample.csv
-poetry run python -c 'import pandas as pd; pd.read_csv("data/sample.csv").drop(columns=["target"]).to_csv("data/input.csv", index=False)'
-
-# Run inference
-poetry run python -m src.cli inference data/input.csv \
-    --model-path "artifacts/model_${TRAINING_RUN_ID}.joblib" \
-    --output-path predictions.json
+poetry run python -m src.cli --help
 ```
 
-### Option B: Full AWS Deployment
+Follow the [local quick start](quick-start-guide.md) for sample data, local MLflow configuration,
+training, matching model/preprocessing artifacts and feature-only inference data. It identifies
+expected outputs so you can check the result without an AWS account. The
+[ML component README](../ml-platform/README.md) explains dependency extras and container stages.
 
-This is the operational command reference for a configured execution host or a future deployment runner.
-The initial-plan workflow does not perform these deployment steps. Before using them, resolve the
-[deployment blockers](project/backlog.md): backend activation (HIGH-001), ArgoCD configuration injection
-(#48), workload IRSA (#50), unique bucket names (#51), ECR publishing (#55), EKS 1.37 add-ons with a single
-EBS CSI owner (#66/#67), node egress (HIGH-003), and S3 egress for MLflow and predictors (#73).
-Install/configure Flux and ArgoCD using the [GitOps setup guide](../gitops/SETUP.md).
-Use one deployment owner per resource; do not install the same application through Helm and ArgoCD.
+### Option B: AWS deployment preparation
 
-Account and region come from `gitops/platform/aws.env` (not in git; copy it from `aws.env.example`, see
-[`gitops/platform/README.md`](../gitops/platform/README.md)). Before the first `apply`:
+The repository is not yet a verified one-command deployment. Resolve the blockers in the
+[backlog](project/backlog.md) before the first apply; the [runtime contract](architecture/platform-runtime-config.md)
+defines the sequence and the values exchanged between layers.
 
-1. Bootstrap the Terraform backend once per environment: `./scripts/bootstrap-terraform-backend.sh dev "${AWS_REGION}"`
-   (see HIGH-001 in [`docs/project/critical.md`](project/critical.md)).
-2. S3 bucket names are global: confirm the names used by Terraform and the manifests are free in S3.
-3. Container images are referenced from ECR (`mlops-<env>-trainer`, `mlops-<env>-mlflow-server`);
-   publishing to ECR from CI needs an OIDC role (pending, see [`docs/project/backlog.md`](project/backlog.md)).
+| Preparation | Reference / open work |
+|---|---|
+| Configure remote state, environment variables and capacity | HIGH-001, #92; [runtime contract](architecture/platform-runtime-config.md#bootstrap-sequence) |
+| Review add-on compatibility, EBS CSI ownership and node egress | #66/#67, HIGH-003 |
+| Supply account/region, IRSA roles, buckets and database/gateway secrets | #48–#51; [platform configuration](../gitops/platform/README.md) |
+| Publish dev images to ECR through OIDC | #55/#91; `publish-ecr.yml` exists, first publication and repeatability need verification |
+| Resolve branch, Ingress, cluster registration, storage, CRD, S3 and policy blockers | #84–#90; [GitOps setup](../gitops/SETUP.md) |
+
+Account and region belong in the ignored `gitops/platform/aws.env`, generated from Terraform outputs;
+Flux runtime values belong in the ignored `gitops/platform/flux.env`. Keep credentials and state out
+of Git. One ArgoCD installation currently supplies one account/region to its applications.
+
+For an operator preparing a reviewed deployment, the backend bootstrap creates AWS resources and
+writes `backend.hcl`. Review it before initializing; `make init` does not pass that file:
 
 ```bash
-git clone https://github.com/JoseJulianMosqueraFuli/E2E-EKS-GitOps.git
-cd E2E-EKS-GitOps
-
-# 1. Deploy infrastructure
-make init ENV=dev
+./scripts/bootstrap-terraform-backend.sh dev "$AWS_REGION"
+terraform -chdir=infra/environments/dev init -backend-config=backend.hcl
 make plan ENV=dev
-make apply ENV=dev
-
-# 2. Configure kubectl
-aws eks update-kubeconfig --name mlops-dev-cluster --region "${AWS_REGION}"
-
-# 3. Install MLOps stack
-make mlops-core    # MLflow + Monitoring
-# or
-make mlops-full    # MLflow + Kubeflow + Monitoring
-
-# 4. Access services
-make port-forward-mlflow   # http://localhost:5000
-make port-forward-grafana  # http://localhost:3000
 ```
+
+Run this from the repository root with the intended AWS session and `AWS_REGION` already configured.
+Use state migration only when an existing state and its migration have been reviewed. After an approved
+apply, configure kubeconfig for the deployed cluster and follow the GitOps bootstrap sequence.
+Install each application through its chosen owner; the convenience `mlops-*` targets below are not a
+replacement for controller bootstrap or a reason to apply the same resource twice.
 
 ## Project Structure
 
@@ -188,8 +187,8 @@ The [architecture reference](architecture/implementation.md) explains ownership 
 ```
 .
 ├── infra/                    # Terraform infrastructure
-│   ├── modules/              # Reusable modules (vpc, eks, s3, ecr, glue)
-│   └── environments/         # Environment configs (dev, staging, prod)
+│   ├── modules/              # Reusable infrastructure and workload identity modules
+│   └── environments/         # Account baseline + dev, staging, prod
 ├── k8s/                      # Kubernetes manifests (operational overlays)
 │   ├── mlops-stack/          # MLflow, KServe, monitoring overlays
 │   └── security/             # Istio mTLS, Gatekeeper policies
@@ -206,6 +205,7 @@ The [architecture reference](architecture/implementation.md) explains ownership 
 │   │   ├── networking/       # Ingress, Istio, Network Policies
 │   │   ├── security/         # RBAC, IRSA, Pod Security
 │   │   └── sources/          # Git and Helm repository sources
+│   ├── platform/             # AWS/Flux runtime configuration templates
 │   ├── scripts/              # Automation (install, promote, validate)
 │   └── tests/                # Property-based tests (Hypothesis)
 ├── ml-platform/              # ML code and pipelines
@@ -230,14 +230,23 @@ The [architecture reference](architecture/implementation.md) explains ownership 
 
 ### Infrastructure
 
+Run Make targets from the repository root. `ENV` defaults to `dev`; specify it explicitly for operations.
+
 | Command                | Description            |
 | ---------------------- | ---------------------- |
-| `make init ENV=dev`    | Initialize Terraform   |
+| `make validate-terraform ENV=dev` | Initialize without the backend and validate; no AWS credentials required |
+| `make test-terraform-plan ENV=dev` | Compatibility alias for validation; does not generate a plan |
+| `make init ENV=dev`    | Initialize Terraform; use the explicit `-backend-config` command above for first setup |
 | `make plan ENV=dev`    | Preview changes        |
 | `make apply ENV=dev`   | Apply changes          |
 | `make destroy ENV=dev` | Destroy infrastructure |
 
 ### MLOps Stack
+
+These convenience targets call [setup-mlops-stack.sh](../scripts/setup-mlops-stack.sh) against the current
+kubeconfig context. Installation mixes direct manifest application and Helm; it does not perform the
+complete GitOps bootstrap. Some paths and waits use fixed dev or unprefixed names. Selecting `ENV`
+does not select every application overlay, so inspect the script before using it for another environment.
 
 | Command                | Description                 |
 | ---------------------- | --------------------------- |
@@ -245,35 +254,39 @@ The [architecture reference](architecture/implementation.md) explains ownership 
 | `make mlops-full`      | Install MLflow + Kubeflow + Monitoring |
 | `make mlops-install MLOPS_TOOLS=mlflow,kubeflow,kserve,monitoring` | Select tools explicitly, including KServe |
 | `make mlops-status`    | Check status                |
-| `make mlops-uninstall` | Uninstall stack             |
+| `make mlops-uninstall` | Delete the mlflow, kubeflow, kserve and monitoring namespaces and their contents |
 
 ### ML Platform CLI
 
+Run from `ml-platform/` in the Poetry environment. The
+[quick start](quick-start-guide.md) covers the `train` and `inference` commands;
+`validate` additionally needs the `validation` extra.
+
+The `step` commands are the interface used by Argo tasks in the shared `mlops-platform` image:
+
+| Command | Input / result |
+|---|---|
+| `step validate-data` | Validate raw data and write the validated dataset |
+| `step split` | Split CSV/Parquet into train/test datasets; write output paths |
+| `step train` | Fit preprocessing and model together; write `model-uri.txt` and `run-id.txt` |
+| `step evaluate` | Evaluate held-out data; write `model-approved.txt` and evaluation metrics |
+| `step register` | Register an approved candidate and move `@champion`; write version files |
+| `step serve` | Load the registered alias and expose `/ping` and `/invocations` |
+
 ```bash
-# Train
-poetry run python -m src.cli train data/dataset.csv
-
-# Inference
-poetry run python -m src.cli inference data/input.csv --model-path artifacts/model.joblib
-
-# Validate data (needs the `validation` extra)
-poetry run python -m src.cli validate data/production.csv --create-suite
-
-# Pipeline steps (what each Argo task runs inside the `mlops-platform` image)
-poetry run python -m src.cli step split    --input data/sample.csv --output data/run --outputs-dir out
-poetry run python -m src.cli step train    --features data/run/train.parquet --model-name clf --experiment-name dev --outputs-dir out
-poetry run python -m src.cli step evaluate --model-uri "$(cat out/model-uri.txt)" --test-data data/run/test.parquet --model-name clf --outputs-dir out
-[ "$(cat out/model-approved.txt)" = "true" ] && \
-poetry run python -m src.cli step register --model-uri "$(cat out/model-uri.txt)" --model-name clf --outputs-dir out
+poetry run python -m src.cli step --help
+poetry run python -m src.cli step train --help
+poetry run python -m src.cli step evaluate --help
 ```
 
-The examples above run from `ml-platform/`. `step split` writes train/test datasets; `step train`
-logs the candidate and writes its URI to `out/model-uri.txt`. Evaluation writes a decision to
-`out/model-approved.txt`; registration must consume that decision. The Argo training template enforces
-this gate. The individual `register` command does not replace orchestration checks.
-
-`step evaluate` approves a candidate only if it reaches `--min-score` and beats the model holding the
-`@champion` alias by `--min-improvement`; `step register` assigns that alias to the new version.
+Set `MLFLOW_TRACKING_URI` to the intended tracking backend before running pipeline steps. Inputs and
+outputs can be local paths or `s3://` URIs; S3 requires the corresponding endpoint and workload identity.
+Evaluation requires both `--min-score` and improvement over `@champion` according to `--min-improvement`.
+The Argo template registers only approved candidates. Calling `step register` alone does not enforce
+that gate. Serving loads the alias at startup; the deployment template rolls out the predictor,
+checks its reported version and predictions, and restores the previous alias on failure.
+See [pipeline step outputs](../ml-platform/README.md#pipeline-steps-srccli-step) and the
+[KServe guide](../k8s/mlops-stack/kserve/README.md).
 
 ### CI workflows
 
@@ -282,19 +295,31 @@ this gate. The individual `register` command does not replace orchestration chec
 | [ci.yml](../.github/workflows/ci.yml)                       | Terraform validation for dev/staging/prod, Kubernetes, Python and Helm + security scan |
 | [terraform-plan.yml](../.github/workflows/terraform-plan.yml)           | Manual initial AWS plans through read-only OIDC; no apply |
 | [ml-platform-image.yml](../.github/workflows/ml-platform-image.yml)        | Tests inside the image; publishes `mlops-platform` to GHCR (amd64, `sha-` tags) |
-| [e2e-kind.yml](../.github/workflows/e2e-kind.yml)                 | Builds both images, creates kind and runs `scripts/e2e/kind-smoke.sh` |
-| [environment-promotion.yml](../.github/workflows/environment-promotion.yml)    | Promotes changes between environments                                 |
+| [e2e-kind.yml](../.github/workflows/e2e-kind.yml) | Builds images and runs training, backup/restore, Chaos and serving on kind |
+| [publish-ecr.yml](../.github/workflows/publish-ecr.yml) | Manual dev publication to ECR using OIDC; writes images to AWS |
+| [environment-promotion.yml](../.github/workflows/environment-promotion.yml) | Validates source/target and opens a branch promotion PR; same-digest ECR promotion remains #65 |
 
 See [Terraform CI setup](terraform-ci.md) for OIDC, workflow permissions, billing references, and the
 limitations of empty-state plans. The Terraform plan runs entirely on GitHub Actions.
 
 ### Access Services
 
+For a healthy cluster installed with the canonical **dev overlays**, verify the context and services,
+then run each port-forward in a separate terminal:
+
 ```bash
-make port-forward-mlflow    # MLflow UI at localhost:5000
-make port-forward-grafana   # Grafana at localhost:3000
-make port-forward-kubeflow  # Kubeflow at localhost:8080
+kubectl config current-context
+kubectl -n mlflow get services
+kubectl -n monitoring get services
+kubectl -n mlflow port-forward svc/dev-mlflow-server 5000:5000
+kubectl -n monitoring port-forward svc/dev-grafana 3000:3000
 ```
+
+MLflow is at `http://localhost:5000`; Grafana is at `http://localhost:3000`. Use the Grafana credentials
+configured through the secret integration. Other overlays and Helm releases can use different names:
+discover the deployed Service first. The Make port-forward shortcuts use unprefixed names and therefore
+do not match these dev overlays. Kubeflow access depends on the selected installation; consult its
+[component guide](../k8s/mlops-stack/kubeflow-README.md) and the actual deployed Services.
 
 ## Documentation
 
@@ -310,31 +335,20 @@ make port-forward-kubeflow  # Kubeflow at localhost:8080
 
 ## Deployment Time & Cost Estimates
 
-The following figures preserve the earlier README's planning assumptions; they are not a verified
-current quote or measured deployment results. For the broader breakdown, including GPU nodes and
-multiple environments, see [cost estimation](cost-estimation.md).
+The [planned dev test](project/backlog.md#prueba-en-aws-planificada--2026-11-15) records the latest
+repository budget assumptions and a three-hour deployment-to-cleanup window. These are dated planning
+figures, not a completed AWS run or a current quote. The broader [cost guide](cost-estimation.md) covers
+multiple environments and optional GPU capacity.
 
-### AWS cost assumptions from the earlier README
+Recalculate for `AWS_REGION`, node capacity, availability zones and execution time before allocating
+budget. Include EKS, EC2, EBS, NAT, interface endpoints, load balancers, public IPv4, logs, image scanning
+and data transfer. The default dev node size is not evidence that the full stack fits; review the
+capacity requirements in the backlog.
 
-| Resource                         | Cost/Hour      |
-| -------------------------------- | -------------- |
-| EKS Control Plane                | $0.10          |
-| NAT Gateway                      | $0.045 + data  |
-| EC2 t3.medium (x2 nodes, dev default) | $0.0416 each |
-
-**Earlier working estimate for a 3-hour E2E run: ~$1–$2 USD**, plus EBS, load balancers, and data transfer. Recalculate for `AWS_REGION`, the actual node count, and the selected instance types before allocating a budget.
-
-> For a disposable test environment, plan and review cleanup with `make destroy ENV=dev` after collecting results and preserving needed data. It destroys the resources managed by that environment; it is not a routine validation command.
-
-### Time Estimates
-
-| Phase                                | Duration    |
-| ------------------------------------ | ----------- |
-| `terraform apply` (infrastructure)   | 15-25 min   |
-| MLOps stack deployment (ArgoCD sync) | 10-15 min   |
-| Full validation & tests              | 10-15 min   |
-| `terraform destroy` (cleanup)        | 10-15 min   |
-| **Total end-to-end**                 | **~1 hour** |
+Allocate time for Terraform creation, controller reconciliation, image pulls, training/serving checks,
+and cleanup. A successful Terraform apply alone does not establish application readiness. Before a
+disposable test, decide which data must be preserved, when cleanup starts, and how to verify resources
+that outlive `terraform destroy`, such as state or externally created log groups (#94).
 
 ## Resilience and Chaos Engineering
 
@@ -384,7 +398,7 @@ poetry run pytest tests/ -v
 ### Code Style
 
 - Terraform: Use `terraform fmt`
-- Python: Follow PEP 8
+- Python: Black (100 columns), isort, flake8 and mypy; see [contributing](contributing.md) for checks and known limitations
 - Kubernetes: Use `kubectl apply --dry-run=client`
 
 ### Reporting Issues
@@ -401,4 +415,4 @@ This project is licensed under the MIT License - see [LICENSE](../LICENSE) for d
 
 Built by [Jose Julian Mosquera](https://github.com/JoseJulianMosqueraFuli)
 
-_Last updated: 2026-10-17_
+_Last reviewed against the repository: 2026-11-12_

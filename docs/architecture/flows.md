@@ -24,7 +24,9 @@ flowchart TB
 ```
 
 Terraform administra los recursos AWS; Flux, la infraestructura del clúster; ArgoCD, las aplicaciones.
-Las flechas representan aprovisionamiento y reconciliación, no tráfico de red.
+Las flechas representan aprovisionamiento y reconciliación, no tráfico de red. Esta es la separación
+prevista; los conflictos de propiedad actuales de EBS CSI, Namespaces y NetworkPolicies se siguen en
+el [backlog](../project/backlog.md) (#67 y #90).
 
 Fuente: [organización del repositorio](../../AGENTS.md#repository-layout).
 
@@ -33,7 +35,7 @@ Fuente: [organización del repositorio](../../AGENTS.md#repository-layout).
 ```mermaid
 flowchart TD
     Data[Dataset] --> Validate[Validar datos]
-    Validate --> Split[Separar train, validación y test]
+    Validate --> Split[Separar train y test]
     Split --> Train[Entrenar preprocesamiento y modelo]
     Train --> Track[Guardar modelo y métricas en MLflow]
     Track --> Evaluate[Evaluar en test y comparar con champion]
@@ -133,7 +135,9 @@ flowchart TD
 
 Publicar imágenes y promover configuración son flujos distintos. El workflow de promoción
 crea o reutiliza un PR entre ramas; no aplica recursos al clúster directamente.
-La promoción del mismo digest ECR entre entornos sigue pendiente en el backlog (#65).
+La promoción del mismo digest ECR entre entornos sigue pendiente en el backlog (#65). Las ramas del
+diagrama son las configuradas: la auditoría registró que `develop` no existe en origin (#84). La
+revisión antes de fusionar requiere configurar las protecciones de rama en GitHub.
 
 Fuentes: [CI](../../.github/workflows/ci.yml), [imágenes](../../.github/workflows/ml-platform-image.yml),
 [publicación ECR](../../.github/workflows/publish-ecr.yml) y

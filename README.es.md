@@ -15,18 +15,21 @@ Reúne infraestructura, entrenamiento de modelos, configuración de despliegue y
 - **Entrenamiento y registro de modelos:** Argo Workflows ejecuta el entrenamiento y la evaluación; MLflow registra experimentos y modelos aprobados.
 - **Servicio de modelos y monitoreo:** manifiestos para KServe, Prometheus, Grafana y Evidently.
 
-> **Estado:** el flujo de entrenamiento, evaluación y registro de modelos pasó la prueba E2E en
-> GitHub Actions. El primer despliegue completo en AWS sigue pendiente. Consulta el
-> [backlog](docs/project/backlog.md) para ver el trabajo restante.
+> **Estado documentado:** entrenamiento, evaluación, registro, backup/restore y Chaos tienen
+> evidencia de ejecución en kind dentro de GitHub Actions. El E2E de serving espera una nueva
+> ejecución satisfactoria y el primer despliegue completo en AWS sigue pendiente. Consulta el
+> [backlog](docs/project/backlog.md) para ver la evidencia y los bloqueos.
 
 ## Empieza con GitHub Actions
 
 Estas comprobaciones no necesitan un clúster local.
 
-1. **Valida Terraform:** CI comprueba dev, staging y prod sin credenciales de AWS.
+1. **Valida el repositorio:** ejecuta **Actions → CI Pipeline → Run workflow**, con
+   `run_aws_tests` desactivado. Terraform comprueba dev, staging, prod y la base de cuenta sin credenciales de AWS.
    Sigue la [guía de Terraform en CI](docs/terraform-ci.md) para configurar OIDC y ejecutar un plan inicial en AWS.
-2. **Prueba el entrenamiento completo:** ejecuta **Actions → E2E (kind) → Run workflow**.
-   El [workflow](.github/workflows/e2e-kind.yml) crea su clúster temporal en el runner.
+2. **Prueba el flujo integrado:** ejecuta **Actions → E2E (kind) → Run workflow**.
+   El [workflow](.github/workflows/e2e-kind.yml) crea su clúster temporal en el runner para probar
+   entrenamiento, backup/restore, Chaos y serving.
 3. **Prepara el despliegue en AWS:** revisa los [pendientes](docs/project/backlog.md) y la
    [configuración de AWS](gitops/platform/README.md). El plan inicial no despliega recursos.
 
@@ -37,6 +40,7 @@ El [índice de documentación](docs/README.md) enlaza las guías de cada compone
 
 | Quiero… | Consultar |
 |---|---|
+| Entrenar y predecir localmente, sin AWS | [Inicio rápido en español](docs/quick-start-guide.md) |
 | Entender el diseño | [Arquitectura](docs/architecture/implementation.md) |
 | Trabajar con modelos y pipelines | [Guía de la plataforma ML](docs/ml-platform-guide.md) |
 | Configurar ArgoCD y Flux | [Instalación de GitOps](gitops/SETUP.md) |

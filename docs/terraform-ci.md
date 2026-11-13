@@ -6,7 +6,7 @@ billing rules ([GitHub Actions billing](https://docs.github.com/en/billing/conce
 
 | Workflow | Trigger | Environments | AWS access | Result |
 |---|---|---|---|---|
-| `CI Pipeline` (`ci.yml`) | Push, pull request, or manual run | `dev`, `staging`, `prod` | None for Terraform validation | Format check, initialization without backend, and validation |
+| `CI Pipeline` (`ci.yml`) | Push, pull request, or manual run | `dev`, `staging`, `prod`, `account` | None for Terraform validation | Format check, initialization without backend, and validation |
 | `Terraform Initial Plan` (`terraform-plan.yml`) | Manual run from `main` | Select `dev`, `staging`, or `prod` | OIDC role restricted to discovery reads | Speculative plan from empty state |
 
 The initial plan uses the real AWS provider. It reads the account identity and available zones, then

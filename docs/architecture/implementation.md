@@ -5,8 +5,8 @@
 > **Project**: End-to-End MLOps Platform on Amazon EKS  
 > **Author**: Jose Julian Mosquera  
 > **License**: MIT  
-> **Status**: Active development (Phase 2) — training, backup/restore and Chaos validated on kind in CI; serving on kind and first AWS deployment (`us-east-1`) pending
-> **Last updated**: 2026-11-08
+> **Status**: Active development (Phase 2) — training, backup/restore and Chaos validated on kind in CI; serving on kind and first AWS deployment pending
+> **Last updated**: 2026-11-12
 
 ---
 
@@ -39,7 +39,7 @@ See the [basic Mermaid flows](flows.md) for architecture, training, model rollou
 | Component    | Technology              | Purpose                     |
 | ------------ | ----------------------- | --------------------------- |
 | Orchestrator | Amazon EKS 1.37 (minimum 1.35, AL2023 nodes) | Kubernetes cluster |
-| IaC          | Terraform (>=1.0)       | Infrastructure provisioning |
+| IaC          | Terraform (>=1.11)       | Infrastructure provisioning |
 | Network      | VPC + NAT Gateway + ALB | Networking & ingress        |
 | Storage      | S3 + EBS CSI            | Data & model artifacts      |
 | Registry     | ECR                     | Docker images               |
@@ -81,7 +81,7 @@ See the [basic Mermaid flows](flows.md) for architecture, training, model rollou
 
 | Component       | Technology                 |
 | --------------- | -------------------------- |
-| Language        | Python (3.11 - 3.12)       |
+| Language        | Python (>=3.11,<3.15; ML CI uses 3.14)       |
 | Package Manager | Poetry                     |
 | CLI Framework   | Click                      |
 | Testing         | pytest + Hypothesis        |
@@ -100,11 +100,14 @@ E2E-EKS-GitOps/
 │   │   ├── eks/                    # EKS cluster, node groups, IRSA
 │   │   ├── s3/                     # S3 buckets with lifecycle policies
 │   │   ├── ecr/                    # ECR repositories with scanning
-│   │   └── glue/                   # Glue catalog, crawlers, data quality
+│   │   ├── glue/                   # Glue catalog, crawlers, data quality
+│   │   ├── workload-identity/      # Workload IRSA roles
+│   │   └── ecr-publisher/          # GitHub OIDC publisher role
 │   └── environments/               # Per-environment configs
-│       ├── dev/                    # Dev environment (local backend)
+│       ├── dev/                    # Dev environment (S3 backend to configure)
 │       ├── staging/                # Staging environment
-│       └── prod/                   # Production environment
+│       ├── prod/                   # Production environment
+│       └── account/                # Shared account security baseline
 │
 ├── k8s/                            # Raw Kubernetes manifests
 │   ├── mlops-stack/                # Operational overlays
@@ -129,7 +132,7 @@ E2E-EKS-GitOps/
 │   │   └── sources/                # Git and Helm repositories
 │   ├── applications/               # ArgoCD-managed applications
 │   │   ├── apps/                   # App bases (mlflow, kubeflow, kserve, monitoring, gpu-operator)
-│   │   ├── environments/           # Per-environment overlays
+│   │   ├── environments/           # Environment configuration
 │   │   └── projects/               # ArgoCD projects + ApplicationSet
 │   ├── charts/                     # Helm charts
 │   │   ├── mlflow/
@@ -141,7 +144,7 @@ E2E-EKS-GitOps/
 │   │   ├── package-helm-charts.sh  # Helm chart packaging
 │   │   ├── promotion/              # Environment promotion (promote.py, notifications.py)
 │   │   └── validation/             # Validation utilities
-│   └── tests/                      # Property-based tests (8 test files)
+│   └── tests/                      # Property and regression tests
 │
 ├── ml-platform/                    # ML code and pipelines
 │   ├── src/                        # Source code
@@ -201,11 +204,23 @@ E2E-EKS-GitOps/
 - **ECR**: Trainer (`mlops-platform` image), inference, feature-transformer and mlflow-server repos with vulnerability scanning (tags immutable in prod)
 - **Glue**: Data catalogs, crawlers (scheduled daily), data quality rulesets
 
-**Environments**:
+#### Environments
 
-- `dev`: Local Terraform backend (commented S3 backend config ready for migration)
-- `staging`: Remote state with locking
-- `prod`: Production-grade with strict access controls
+| Environment | Terraform root / Make `ENV` | Application overlay | Configured Git branch |
+|---|---|---|---|
+| Development | `infra/environments/dev` / `dev` | `dev` | `develop` |
+| Staging | `infra/environments/staging` / `staging` | `staging` | `staging` |
+| Production | `infra/environments/prod` / `prod` | `production` | `main` |
+| Account baseline | `infra/environments/account` / `account` | Not an application environment | Not applicable |
+
+All four roots declare an unconfigured S3 backend. Activation uses an ignored `backend.hcl`;
+remote state is still pending (HIGH-001). The account baseline holds shared security services and
+is applied separately from environment infrastructure. The configured `develop` branch was absent
+in the recorded audit (#84); check branch availability before bootstrap.
+
+Environment examples and defaults differ: staging/prod variable defaults still need sizing corrections
+(#92). A directory named `prod` does not establish production readiness.
+See the [runtime contract](platform-runtime-config.md) for backend activation and configuration.
 
 **Key dev `main.tf` resources**:
 
@@ -218,14 +233,18 @@ E2E-EKS-GitOps/
 
 ### 4.2 ML Platform (Python)
 
-**CLI Commands** (`mlops-train`):
+**CLI Commands** (`poetry run python -m src.cli`, also exposed as `mlops-train`):
 
 - `train <data_path>`: End-to-end training with MLflow tracking
 - `inference <data_path>`: Single/batch inference with health checks
 - `validate <data_path>`: Data validation with Great Expectations
 - `create-sample <output_path>`: Generate synthetic data
 
-**Training Pipeline**:
+The recommended local walkthrough uses the same `step` commands as Argo. The older `train`,
+`inference`, and `validate` commands wrap separate Python classes; see their limitations in the
+[ML guide](../ml-platform-guide.md) before using them.
+
+**Training Pipeline** (Python classes):
 
 1. Load data (CSV/Parquet/JSON from local or S3)
 2. Validate data quality (Great Expectations suite)
@@ -271,19 +290,19 @@ installs all of them plus tooling) and heavy modules are imported lazily.
 - `mlflow`: MLflow tracking server + PostgreSQL + Versity Gateway (S3-compatible artifacts in kind, dev and staging; prod uses S3). The gateway resources keep their `mlflow-minio` names (backlog #57). Runs the project's own `mlflow-server` image (MLflow 3.17.2 + psycopg2 + boto3; the official image has neither driver); init containers derive hosts from the backend URI / S3 endpoint, so they work with any overlay prefix
 - `kubeflow`: Kubeflow Pipelines UI (deployed via manifests in `gitops/applications/apps/kubeflow/`)
 - `kserve`: KServe v0.21.0 in `Standard` mode, installed by Flux HelmReleases from `gitops/applications/apps/kserve/` after the cert-manager addon (`MLOPS_TOOLS=kserve make mlops-install` runs the same steps). Predictors run `step serve` from the `mlops-platform` image
-- `model-serving`: InferenceServices declared in Git (`gitops/applications/apps/model-serving/`, ArgoCD app `model-serving-<env>`). `model-deployment-template` rolls out the version behind `@champion`, verifies it and rolls back on failure; see the [KServe guide](../../k8s/mlops-stack/kserve/README.md#deploy-a-new-version)
+- `models`: InferenceServices declared in Git (`gitops/applications/apps/model-serving/`, ArgoCD app `model-serving-<env>`). `model-deployment-template` rolls out the version behind `@champion`, verifies it and rolls back on failure; see the [KServe guide](../../k8s/mlops-stack/kserve/README.md#deploy-a-new-version)
 - `monitoring`: Prometheus + Grafana + Alertmanager + ArgoCD Notifications + Evidently drift detection
 - `argo-workflows`: Argo Workflows v4.0.13 (`--auth-mode=client`, emissary executor, CRDs applied server-side); training template on the `mlops-platform` image; per-environment step settings via optional `ml-step-env` ConfigMap / `ml-step-credentials` Secret
 - `feast`: Feature store server with Redis online store
 - `external-secrets`: External Secrets Operator for AWS Secrets Manager
 - `istio-system`: Istio service mesh (mTLS policies in `gitops/applications/apps/istio/`)
-- `gatekeeper-system`: OPA Gatekeeper (constraints in `gitops/applications/apps/gatekeeper/`)
+- `gatekeeper-system`: namespace declared for Gatekeeper constraints; the controller installation is missing (#79)
 - `argocd`: ArgoCD controllers and applications
 
 **Security**:
 
 - Istio strict mTLS policies defined for inter-service communication and managed via ArgoCD (`gitops/applications/apps/istio/`)
-- Gatekeeper constraints enforcing Pod Security Standards, managed via ArgoCD (`gitops/applications/apps/gatekeeper/`)
+- Gatekeeper constraints declared via ArgoCD (`gitops/applications/apps/gatekeeper/`); enforcement requires the missing controller (#79)
 - Network Policies limiting inter-namespace traffic (`mlflow/network-policy.yaml`, `kserve/network-policy.yaml`, `model-serving/network-policy.yaml`)
 - External Secrets Operator for AWS Secrets Manager integration (deployed via `gitops/applications/apps/external-secrets/`)
 - IRSA roles for least-privilege pod access to AWS services
@@ -313,24 +332,32 @@ installs all of them plus tooling) and heavy modules are imported lazily.
 - Projects with RBAC
 - Notifications to Slack (`mlops-deployments`, `mlops-alerts` channels)
 
-The legacy per-environment Application YAMLs were removed; the ApplicationSet is the canonical way to generate applications.
+The ApplicationSet is the canonical way to generate applications: 11 apps across three environments.
+This table describes intended ownership. EBS CSI is currently declared by both Terraform and Flux (#67);
+Namespaces and MLflow NetworkPolicies also overlap between Flux and ArgoCD (#90). Resolve those conflicts
+before the first deployment. Registering cluster destinations and limiting application scope remain open (#86).
 
 **Platform configuration** (`gitops/platform/`): the AWS account and region are never written in manifests.
 Overlays use the placeholders `AWS_ACCOUNT_ID` / `AWS_REGION` and resolve them with Kustomize `replacements`
 from a `platform-config` ConfigMap generated from `gitops/platform/aws.env` (gitignored; `aws.env.example` is
 committed; the ConfigMap is `local-config` and never deployed). Base manifests reference neutral image names
 (`mlops-platform`, `mlflow-server`) that each overlay maps to ECR `mlops-<env>-<repo>`. Migrated: argo-workflows,
-mlflow. ArgoCD still needs a way to receive `aws.env` at render time (backlog #48).
+mlflow and model-serving. The `platform-kustomize` config-management plugin is implemented and reads
+`platform-aws-config`; configure it for the installation and verify actual ArgoCD rendering/sync (#48).
+Other application AWS contracts remain open (#49). See [platform configuration](../../gitops/platform/README.md).
 
 **Environment Promotion**:
 
 - Automated via GitHub Actions (`environment-promotion.yml`)
 - `develop` branch → auto PR to `staging`
 - `staging` branch → auto PR to `main` (production)
-- Manual approval required for production
+- Configure branch protection and review requirements before merging to production
 - Promotion script: `gitops/scripts/promotion/promote.py`
 
 ### 4.5 Monitoring & Observability
+
+The resources below are declared in Git. MLflow and monitoring currently reference Prometheus Operator
+CRDs without installing that operator (#88), so their first sync is blocked until that contract is resolved.
 
 **Metrics & Alerting**:
 
@@ -359,25 +386,17 @@ mlflow. ArgoCD still needs a way to receive `aws.env` at render time (backlog #4
 - Monitoring service has HTTP health endpoint (`/health`)
 - MLflow PostgreSQL has backup/restore CronJobs (`backup-cronjob.yaml`, `restore` via Makefile target)
 
-### 4.6 A/B Testing Framework
+### 4.6 Model comparison and rollout
 
-**Argo Workflows Templates** (`gitops/applications/apps/argo-workflows/base/workflow-templates/`)
+The maintained path evaluates a candidate against `@champion` on held-out data, registers it only after
+approval, and updates the existing InferenceService. The deployment workflow checks the served version
+and prediction parity; failure restores the previous alias and verifies rollback.
+See the [rollout diagram](flows.md#despliegue-y-rollback-del-modelo) and
+[KServe guide](../../k8s/mlops-stack/kserve/README.md).
 
-- 7-step DAG workflow for A/B model experiments
-- Statistical metrics computation (accuracy, latency, throughput)
-- Auto-promotion logic based on threshold comparison
-- Integration with MLflow for model registry lookups
-- Integration with Evidently for drift validation between variants
-
-**Workflow Steps**:
-
-1. Fetch champion model from MLflow registry
-2. Fetch challenger model from MLflow registry
-3. Run inference on both models with production-like traffic
-4. Collect metrics (latency, error rate, prediction distribution)
-5. Statistical comparison (t-test, KS-test for distributions)
-6. Drift validation against reference dataset
-7. Auto-promote challenger if all thresholds pass; otherwise rollback
+The A/B examples under `k8s/mlops-stack/argo-workflows/examples/` are legacy references that create their
+own InferenceServices (#69). They are outside the maintained serving path and do not establish automated
+traffic splitting, statistical promotion, or production validation.
 
 ---
 
@@ -385,19 +404,21 @@ mlflow. ArgoCD still needs a way to receive `aws.env` at render time (backlog #4
 
 ### GitHub Actions CI (`ci.yml`)
 
-Triggered on push to `main`/`develop` and PRs to `main`:
+Triggered on push to `main`, `develop`, or `staging`, pull requests to `main` or `staging`, and
+manual dispatch. Unlike image/E2E workflows, this workflow has no path filters.
 
-| Job                  | Trigger                     | Description                                 |
-| -------------------- | --------------------------- | ------------------------------------------- |
-| `terraform-validate` | `infra/` changes            | `terraform fmt`, `init`, `validate`         |
-| `terraform-test`     | `infra/` changes            | Go tests for VPC and S3 modules             |
-| `k8s-validate`       | `k8s/` or `gitops/` changes | `kubectl --dry-run=client`, Kustomize build |
-| `ml-platform-test`   | `ml-platform/` changes      | pytest, flake8, black                       |
-| `security-scan`      | all changes                 | Trivy vulnerability scanner → SARIF upload  |
-| `helm-lint`          | `gitops/charts/` changes    | `helm lint` + `helm template --debug`       |
-| `mlops-validate`     | `scripts/` changes          | Bash script validation                      |
+| Job | Scope |
+|---|---|
+| `terraform-validate` | Format check, backend-free init and validate for dev, staging, prod and account; no AWS credentials |
+| `terraform-test` | VPC/S3 Terratest; manual dispatch with `run_aws_tests: true` only; requires AWS and can create resources |
+| `k8s-validate` | Render canonical overlays, check AppProject permissions and AWS replacements, run GitOps tests excluding integration |
+| `ml-platform-test` | pytest, flake8 and Black using the ML Poetry environment |
+| `security-scan` | SARIF report plus blocking Trivy vulnerability and infrastructure misconfiguration gates |
+| `helm-lint` | Build chart dependencies, lint and render charts |
+| `mlops-validate` | Syntax check of the stack setup script |
 
-`k8s-validate` also runs `make validate-platform-config` (no unresolved account/region placeholders).
+See the [contribution guide](../contributing.md) for matching local checks. Rendering does not prove
+that required CRDs, storage classes or network permissions exist in a live cluster.
 
 ### ML Platform Image (`ml-platform-image.yml`)
 
@@ -414,14 +435,16 @@ Triggered on push to `main`/`develop` and PRs to `main`:
 - `scripts/e2e/kind-chaos.sh`: installs Flux and Litmus, checks RBAC and admission denials, requires a
   `Pass` verdict for pod-delete, and verifies cleanup after stopping a second workflow
 - Kind v0.33.0 with a Kubernetes 1.37.0 node, matching the EKS version
-- GitHub-hosted runners are free for public repositories
+- `scripts/e2e/kind-serve.sh`: verifies the first served version, promotion and rejection with rollback;
+  a green rerun is still pending in the [recorded status](../project/backlog.md) (#52)
+- Retains `chaos-kind-evidence` and `serving-kind-evidence` artifacts for 14 days when produced
 
 ### Environment Promotion (`environment-promotion.yml`)
 
 - Validates YAML syntax and GitOps checkpoints
 - Runs property-based tests (Hypothesis)
 - Creates PRs with detailed checklists
-- Production promotions require explicit approval
+- Production review is enforced through repository branch protection, which must be configured separately
 
 ---
 
@@ -429,36 +452,22 @@ Triggered on push to `main`/`develop` and PRs to `main`:
 
 ### Local Development (No Cloud)
 
-```bash
-cd ml-platform
-poetry install -E dev
-poetry run python -m src.cli create-sample data/sample.csv --n-samples 1000
-poetry run python -m src.cli train data/sample.csv
-poetry run python -m src.cli inference data/sample.csv --model-path artifacts/model_*.joblib
-```
+Follow the [local quick start](../quick-start-guide.md) for a complete sample-data → training →
+evaluation → registry → prediction walkthrough. Use the [step reference](../../ml-platform/README.md)
+for the CLI contract and [ML guide](../ml-platform-guide.md) for configuration and Python APIs.
+No local cluster is required. CI runs the integration cluster on a GitHub Actions runner.
 
 ### AWS Deployment
 
-```bash
-# 1. Bootstrap backend (once per account)
-./scripts/bootstrap-terraform-backend.sh dev us-east-1
+Begin with the [backlog](../project/backlog.md) and [initial Terraform plan](../terraform-ci.md).
+The [runtime contract](platform-runtime-config.md) defines state, IAM, image publishing, secrets,
+backup and recovery. The [GitOps setup guide](../../gitops/SETUP.md) explains bootstrap order,
+prerequisites and diagnostics. These steps require resolving the documented first-deployment blockers;
+they are not an already validated AWS installation procedure.
 
-# 2. Deploy infrastructure
-make init ENV=dev
-make plan ENV=dev
-make apply ENV=dev
-
-# 3. Install MLOps stack
-make mlops-core        # MLflow + Monitoring
-make mlops-full        # Full stack (MLflow + Kubeflow + Monitoring)
-# Or select specific tools:
-MLOPS_TOOLS=mlflow,kubeflow,kserve,monitoring make mlops-install
-
-# 4. Access services
-make port-forward-mlflow     # http://localhost:5000
-make port-forward-grafana    # http://localhost:3000
-make port-forward-kubeflow  # http://localhost:8080
-```
+`make quickstart-dev` invokes Terraform apply and installs workloads. `make mlops-*` writes to the
+current cluster. Use them only as deliberate deployment operations after reviewing the target context
+and configuration; they are not local validation commands.
 
 ---
 
@@ -467,12 +476,12 @@ make port-forward-kubeflow  # http://localhost:8080
 ### Infrastructure Tests
 
 - **Go tests** (Terratest): VPC, EKS, S3, ECR, Glue modules
-- **Terraform plan tests**: Syntax validation without AWS credentials
+- **Terraform validation**: `make test-terraform-plan` is an alias for backend-free init/validate; it does not produce a plan. The manual initial-plan workflow uses AWS discovery reads
 
 ### ML Platform Tests
 
 - **Unit tests**: Data loading, model training, feature engineering
-- **Integration tests**: Full pipeline execution (require AWS/EKS)
+- **ML integration tests**: Python pipeline tests in `ml-platform/tests/`; the cluster integration flow lives in the E2E workflow
 - **Property-based tests**: Hypothesis for GitOps controller health
 
 - **Container tests**: the Dockerfile `test` stage runs the whole suite in the production image environment; `tests/test_steps.py` also passes with core dependencies only
@@ -481,7 +490,7 @@ make port-forward-kubeflow  # http://localhost:8080
 
 - `e2e-kind.yml`: Argo Workflows + MLflow + training pipeline with promotion gate, on every PR touching the ML path
 
-### GitOps Tests (8 test files)
+### GitOps Tests
 
 - Controller health & replica readiness
 - Repository structure conventions
@@ -536,47 +545,28 @@ mlflow:
 - `ENV`: dev/staging/prod
 - `CI_PROVIDER`: github (other providers are inactive in `ci-cd/future/`)
 - `MLOPS_TOOLS`: comma-separated list (mlflow,kubeflow,kserve,monitoring)
-- `REGION`: AWS region (default: us-east-1)
+- `REGION`: declared in the Makefile but not passed to Terraform; set `aws_region` in environment variables/configuration and keep GitOps `AWS_REGION` aligned
 
 ---
 
 ## 9. Security Implementation
 
-| Layer                 | Implementation                                  |
-| --------------------- | ----------------------------------------------- |
-| Encryption at rest    | AWS KMS (S3, EBS)                               |
-| Encryption in transit | Istio mTLS (strict mode)                        |
-| Secret management     | External Secrets Operator + AWS Secrets Manager |
-| Container security    | ECR scan-on-push, Gatekeeper admission control  |
-| Network security      | Network Policies, private EKS endpoint option   |
-| IAM                   | IRSA roles with least-privilege policies        |
-| Code security         | Pre-commit hooks, detect-secrets, Trivy scans   |
-| Access control        | ArgoCD projects with RBAC                       |
+| Layer | Declared controls | Remaining verification or blocker |
+|---|---|---|
+| Encryption at rest | KMS, S3 default encryption, EKS secrets encryption | S3 upload policy rejects clients without an SSE header (#89) |
+| Encryption in transit | Argo Workflows TLS, Istio policies | Mesh coverage and effective mTLS remain incomplete |
+| Secrets | External Secrets Operator and AWS Secrets Manager references | Configure secrets and verify workload identity (#49/#50) |
+| Admission | Gatekeeper constraints | Controller installation missing (#79) |
+| Network | Private EKS endpoint, CNI network policy support, namespace policies | Node egress SG attachment (HIGH-003), ownership/selectors (#90), EKS enforcement (#59) |
+| Access | Restricted ArgoCD AppProject and workload IRSA roles | Effective permissions in EKS (CRIT-004, #50) |
+| Supply chain | Pinned images, ECR scanning, detect-secrets and blocking Trivy CI gates | Shared registry scanning ownership (#93), action SHA pinning |
 
-### 9.1 Security Review (2026-06-25)
-
-A focused security audit was performed across Terraform, Kubernetes manifests, GitOps configs, and CI/CD pipelines. Summary below.
-
-**Strengths confirmed:**
-
-- **No hardcoded secrets**: All credentials flow through External Secrets Operator / `existingSecret` references / empty defaults. PostgreSQL, S3 gateway, Grafana, and Slack tokens are never committed in plaintext.
-- **S3 hardening**: Every bucket enforces a public-access block, KMS (`aws:kms`) encryption with bucket keys, versioning, plus a default bucket policy that denies non-TLS connections (`aws:SecureTransport=false`) and unencrypted uploads.
-- **EKS hardening**: Private endpoint by default in dev/staging/prod (`endpoint_public_access = false`), KMS envelope encryption for `secrets`, control-plane audit logging, and IRSA roles scoped per service account (least privilege).
-- **ECR**: KMS encryption, scan-on-push, enhanced registry scanning, and `IMMUTABLE` tags in production.
-- **Service accounts**: `automountServiceAccountToken: false` by default; only opted in where IRSA requires it (MLflow).
-- **Workload hardening**: Gatekeeper constraints enforce `runAsNonRoot`, read-only root FS, no privilege escalation, seccomp, and drop-all capabilities. Istio `PeerAuthentication` is `STRICT` mTLS across all MLOps namespaces.
-- **Supply chain / code**: `detect-secrets` pre-commit hook + `.secrets.baseline`, `detect-private-key`, large-file blocker, and Trivy filesystem scanning with SARIF upload to GitHub code scanning.
-
-**Findings and remediation:**
-
-| ID     | Severity | Finding                                                                                                                         | Status                                                                                                                                    |
-| ------ | -------- | ------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| SEC-01 | Medium   | Dev KMS key was missing `enable_key_rotation` (staging/prod already had it). Inconsistent encryption posture.                   | ✅ Fixed — rotation enabled in `infra/environments/dev/main.tf`                                                                           |
-| SEC-02 | Low      | Trivy scan had no severity scoping, surfacing noise and unfixable CVEs.                                                         | ✅ Improved — scoped to `CRITICAL,HIGH` with `ignore-unfixed: true` in `ci.yml`                                                           |
-| SEC-03 | Low      | CI steps use `\|\| true` extensively, so lint/test/validation failures never block merges (intentional for a no-AWS portfolio). | ⏳ Documented — recommend removing `\|\| true` on lint/test and gating Trivy with `exit-code: 1` once a real account/runtime is available |
-| SEC-04 | Low      | GitHub Actions are pinned to tags (e.g. `@v4`) rather than commit SHAs.                                                         | ⏳ Documented — pin to immutable SHAs for stronger supply-chain guarantees                                                                |
-
-**Net result**: No exploitable secrets or public exposure paths found. The two concrete code gaps (SEC-01, SEC-02) were remediated; the remaining items are hardening recommendations tied to the eventual AWS rollout.
+These are code and manifest properties, not a statement of verified production security. The current
+[critical/high findings](../project/critical.md) and [backlog](../project/backlog.md) supersede historical
+audit conclusions. CI lint/test and Trivy gates fail the pipeline; the old soft-failure finding
+HIGH-013 is corrected. Prior findings and remediation evidence remain in
+[implementation history](../reports/implementation-history.md) and the
+[repository audit](../reports/repository-audit.md).
 
 ---
 
@@ -607,4 +597,4 @@ Implemented manifests do not establish that the first AWS deployment is validate
 
 ---
 
-_This implementation overview was generated from repository analysis. Last updated: 2026-10-10. For the latest state, always refer to the actual source code and `docs/project/backlog.md`._
+_Checked against repository code and recorded status on 2026-11-12. This documentation review did not run an AWS deployment or a new E2E workflow._
