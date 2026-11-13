@@ -25,7 +25,7 @@ patches:
   patch: |
     - op: replace
       path: /spec/ref/branch
-      value: develop
+      value: main
 - target:
     kind: Kustomization
     name: infrastructure-addons

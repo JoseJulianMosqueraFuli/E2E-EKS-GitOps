@@ -249,10 +249,17 @@ def train(
 
 
 def _champion(model_name: str, alias: str) -> Optional[Any]:
+    client = MlflowClient()
     try:
-        return MlflowClient().get_model_version_by_alias(model_name, alias)
-    except MlflowException:
+        registered_model = client.get_registered_model(model_name)
+    except MlflowException as error:
+        if error.error_code != "RESOURCE_DOES_NOT_EXIST":
+            raise
         return None
+    version = registered_model.aliases.get(alias)
+    if version is None:
+        return None
+    return client.get_model_version(model_name, version)
 
 
 def evaluate(
@@ -289,7 +296,7 @@ def evaluate(
     champion_report = None
     champion = _champion(model_name, alias)
     if champion is not None:
-        champion_model = mlflow.sklearn.load_model(f"models:/{model_name}@{alias}")
+        champion_model = mlflow.sklearn.load_model(f"models:/{model_name}/{champion.version}")
         champion_metrics = compute_metrics(task_type, champion_model, X, y)
         champion_score = champion_metrics[primary]
         champion_report = {"version": str(champion.version), "metrics": champion_metrics}

@@ -4,8 +4,11 @@ Tests for the MLOps Platform CLI entry points.
 
 import os
 import tempfile
+from pathlib import Path
 
+import mlflow
 import pytest
+import yaml
 from click.testing import CliRunner
 
 from src.cli import main
@@ -59,10 +62,12 @@ class TestCLI:
         sample_classification_data,
         temp_project_dir,
         mock_mlflow_tracking_uri,
+        monkeypatch,
     ):
         """Test CLI train command end-to-end."""
         data_path = os.path.join(temp_project_dir, "data", "train_cli.csv")
         sample_classification_data.to_csv(data_path, index=False)
+        monkeypatch.chdir(temp_project_dir)
 
         result = runner.invoke(
             main,
@@ -74,14 +79,82 @@ class TestCLI:
             ],
         )
 
-        # Training should succeed (exit code 0) even if config doesn't exist (uses defaults)
-        # or fail gracefully with invalid config
-        if result.exit_code != 0:
-            # If it fails, it should not be a total crash
-            assert "Error" not in result.output or "Invalid" in result.output
-        else:
-            assert "Training completed" in result.output
-            assert "Run ID" in result.output
+        assert result.exit_code == 0, (result.output, result.exception)
+        run_id = result.output.split("Training completed! Run ID: ")[1].splitlines()[0]
+        client = mlflow.MlflowClient(tracking_uri=mock_mlflow_tracking_uri)
+        run = client.get_run(run_id)
+        assert run.info.status == "FINISHED"
+        assert "test_accuracy" in run.data.metrics
+        assert (Path("artifacts") / f"model_{run_id}.joblib").is_file()
+        assert (Path("artifacts") / f"feature_pipeline_{run_id}.joblib").is_file()
+
+    @pytest.mark.parametrize("selection_enabled, expected_features", [(True, 3), (False, 10)])
+    def test_train_applies_config_before_initializing_pipeline(
+        self,
+        runner,
+        sample_classification_data,
+        tmp_path,
+        monkeypatch,
+        selection_enabled,
+        expected_features,
+    ):
+        previous_tracking = mlflow.get_tracking_uri()
+        previous_registry = mlflow.get_registry_uri()
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.delenv("MLFLOW_TRACKING_URI", raising=False)
+        monkeypatch.delenv("MLFLOW_REGISTRY_URI", raising=False)
+        sample_classification_data.to_csv("training.csv", index=False)
+        tracking_uri = f"sqlite:///{tmp_path}/configured.db"
+        config_dir = tmp_path / "config"
+        config_dir.mkdir()
+        config = {
+            "model": {"hyperparameters": {"n_estimators": 5, "random_state": 42}},
+            "preprocessing": {
+                "numeric_strategy": "robust",
+                "feature_selection_enabled": selection_enabled,
+                "feature_selection_k": 3,
+            },
+            "validation": {"enabled": False},
+            "mlflow": {"tracking_uri": tracking_uri, "registry_uri": tracking_uri},
+        }
+        (config_dir / "custom.yaml").write_text(yaml.safe_dump(config))
+        (config_dir / "custom.staging.yaml").write_text(
+            yaml.safe_dump({"mlflow": {"experiment_name": "configured-experiment"}})
+        )
+
+        try:
+            result = runner.invoke(
+                main,
+                [
+                    "train",
+                    "training.csv",
+                    "--config-dir",
+                    str(config_dir),
+                    "--config-name",
+                    "custom",
+                    "--environment",
+                    "staging",
+                ],
+            )
+            assert result.exit_code == 0, (result.output, result.exception)
+            assert mlflow.get_registry_uri() == tracking_uri
+            run_id = result.output.split("Training completed! Run ID: ")[1].splitlines()[0]
+            client = mlflow.MlflowClient(tracking_uri=tracking_uri)
+            experiment = client.get_experiment_by_name("configured-experiment")
+            run = client.get_run(run_id)
+            assert run.info.experiment_id == experiment.experiment_id
+            assert run.info.status == "FINISHED"
+            assert run.data.metrics["final_features"] == expected_features
+            saved_config = yaml.safe_load((tmp_path / "artifacts" / f"config_{run_id}.yaml").read_text())
+            assert saved_config["preprocessing"]["numeric_strategy"] == "robust"
+            assert saved_config["preprocessing"]["feature_selection"] == {
+                "enabled": selection_enabled,
+                "method": "k_best",
+                "k": 3,
+            }
+        finally:
+            mlflow.set_tracking_uri(previous_tracking)
+            mlflow.set_registry_uri(previous_registry)
 
     def test_inference_command_with_model_path(
         self,

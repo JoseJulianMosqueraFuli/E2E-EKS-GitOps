@@ -1,0 +1,60 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+- ../..
+patches:
+- target:
+    kind: ApplicationSet
+    name: mlops-applications
+  patch: |
+    - op: remove
+      path: /spec/generators/2
+    - op: remove
+      path: /spec/generators/0
+    - op: replace
+      path: /spec/template/spec/destination
+      value:
+        server: https://kubernetes.default.svc
+        namespace: '{{namespace}}'
+    - op: replace
+      path: /spec/generators/0/matrix/template/spec/destination
+      value:
+        server: https://kubernetes.default.svc
+        namespace: '{{namespace}}'
+- target:
+    kind: AppProject
+    name: mlops-core
+  patch: |
+    - op: replace
+      path: /spec/destinations
+      value:
+      - server: https://kubernetes.default.svc
+        namespace: argo-workflows
+      - server: https://kubernetes.default.svc
+        namespace: argocd
+      - server: https://kubernetes.default.svc
+        namespace: external-secrets
+      - server: https://kubernetes.default.svc
+        namespace: feast
+      - server: https://kubernetes.default.svc
+        namespace: gatekeeper-system
+      - server: https://kubernetes.default.svc
+        namespace: istio-system
+      - server: https://kubernetes.default.svc
+        namespace: kserve
+      - server: https://kubernetes.default.svc
+        namespace: kserve-system
+      - server: https://kubernetes.default.svc
+        namespace: kube-system
+      - server: https://kubernetes.default.svc
+        namespace: kubeflow
+      - server: https://kubernetes.default.svc
+        namespace: litmus
+      - server: https://kubernetes.default.svc
+        namespace: ml-monitoring
+      - server: https://kubernetes.default.svc
+        namespace: mlflow
+      - server: https://kubernetes.default.svc
+        namespace: models
+      - server: https://kubernetes.default.svc
+        namespace: monitoring

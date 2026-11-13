@@ -5,12 +5,16 @@ Tests for single-container pipeline steps (src/pipelines/steps.py) and the `step
 import io
 import json
 import os
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import mlflow
 import numpy as np
 import pandas as pd
 import pytest
 from click.testing import CliRunner
+from mlflow.exceptions import MlflowException
+from mlflow.protos.databricks_pb2 import ErrorCode
 from sklearn.datasets import make_classification, make_regression
 
 from src.cli import main
@@ -164,6 +168,31 @@ class TestTrainEvaluateRegister:
         assert report["approved"] is False
         assert "below min_score" in report["reasons"][0]
 
+    def test_evaluation_uses_resolved_version_if_champion_alias_moves(
+        self, mlflow_tmp, raw_csv, monkeypatch
+    ):
+        train_uri, test_uri = self._split(mlflow_tmp, raw_csv)
+        model_uri, _ = steps.train(
+            train_uri, "clf", "exp", "target", "classification", params={"n_estimators": 5}
+        )
+        first_version = steps.register(model_uri, "clf")
+        second_version = steps.register(model_uri, "clf")
+        steps.set_alias("clf", "champion", first_version)
+        original_champion = steps._champion
+
+        def resolve_then_move(model_name, alias):
+            champion = original_champion(model_name, alias)
+            steps.set_alias(model_name, alias, second_version)
+            return champion
+
+        load_model = Mock(wraps=mlflow.sklearn.load_model)
+        monkeypatch.setattr(steps, "_champion", resolve_then_move)
+        monkeypatch.setattr(steps.mlflow.sklearn, "load_model", load_model)
+        report = steps.evaluate(model_uri, test_uri, "clf", "target", "classification")
+
+        assert report["champion"]["version"] == first_version
+        assert load_model.call_args_list[-1].args == (f"models:/clf/{first_version}",)
+
     def test_regression_flow(self, mlflow_tmp):
         X, y = make_regression(n_samples=200, n_features=5, noise=0.1, random_state=0)
         df = pd.DataFrame(X, columns=[f"f{i}" for i in range(5)])
@@ -194,6 +223,44 @@ class TestComputeMetrics:
         model = LogisticRegression(max_iter=1000).fit(X, y)
         metrics = steps.compute_metrics("classification", model, X, pd.Series(y))
         assert 0.5 < metrics["roc_auc"] <= 1.0
+
+
+class TestChampionLookup:
+    def test_missing_model_has_no_champion(self, mlflow_tmp):
+        assert steps.alias_version("missing") is None
+
+    def test_existing_model_without_alias_has_no_champion(self, mlflow_tmp):
+        mlflow.MlflowClient().create_registered_model("unpromoted")
+        assert steps.alias_version("unpromoted") is None
+
+    @pytest.mark.parametrize(
+        "error_code",
+        ["INTERNAL_ERROR", "PERMISSION_DENIED", "UNAUTHENTICATED", "INVALID_PARAMETER_VALUE"],
+    )
+    def test_registry_errors_propagate(self, monkeypatch, error_code):
+        error = MlflowException("Registry request failed", ErrorCode.Value(error_code))
+        client = Mock()
+        client.get_registered_model.side_effect = error
+        client.get_model_version_by_alias.side_effect = error
+        monkeypatch.setattr(steps, "MlflowClient", lambda: client)
+
+        with pytest.raises(MlflowException) as raised:
+            steps.alias_version("clf")
+
+        assert raised.value is error
+
+    def test_missing_resolved_version_is_an_error(self, monkeypatch):
+        error = MlflowException("Version was removed", ErrorCode.Value("RESOURCE_DOES_NOT_EXIST"))
+        client = Mock()
+        client.get_registered_model.return_value = SimpleNamespace(aliases={"champion": "7"})
+        client.get_model_version.side_effect = error
+        client.get_model_version_by_alias.side_effect = error
+        monkeypatch.setattr(steps, "MlflowClient", lambda: client)
+
+        with pytest.raises(MlflowException) as raised:
+            steps.alias_version("clf")
+
+        assert raised.value is error
 
 
 class TestStepCLI:

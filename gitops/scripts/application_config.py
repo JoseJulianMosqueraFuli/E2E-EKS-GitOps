@@ -30,11 +30,13 @@ def render_value(value, parameters):
     return value
 
 
-def generate_applications(gitops_root=GITOPS_ROOT):
+def generate_applications(
+    gitops_root: Path = GITOPS_ROOT, application_set: dict | None = None
+) -> list[dict]:
     path = Path(gitops_root) / "applications/projects/mlops-applicationset.yaml"
-    config = yaml.safe_load(path.read_text())
+    config = application_set if application_set is not None else yaml.safe_load(path.read_text())
     if config.get("kind") != "ApplicationSet":
-        raise ValueError(f"Expected ApplicationSet in {path}")
+        raise ValueError("Expected ApplicationSet configuration")
     applications = []
     for generator in config["spec"]["generators"]:
         matrix = generator["matrix"]

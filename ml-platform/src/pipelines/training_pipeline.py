@@ -7,6 +7,7 @@ model training, and MLflow tracking.
 
 import logging
 import os
+from copy import deepcopy
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -28,17 +29,21 @@ logger = logging.getLogger(__name__)
 class TrainingPipeline:
     """End-to-end ML training pipeline."""
 
-    def __init__(self, config_path: Optional[str] = None):
+    def __init__(
+        self, config_path: Optional[str] = None, *, config: Optional[Dict[str, Any]] = None
+    ):
         """
         Initialize training pipeline.
 
         Args:
             config_path: Path to configuration file
         """
-        self.config = self._load_config(config_path)
+        if config_path is not None and config is not None:
+            raise ValueError("Provide either config_path or config, not both")
+        self.config = deepcopy(config) if config is not None else self._load_config(config_path)
         self.data_loader = DataLoader(
             aws_region=self.config.get("aws_region", "us-east-1"),
-            s3_bucket=self.config.get("s3_bucket"),
+            s3_bucket=self.config["data"].get("s3_bucket", self.config.get("s3_bucket")),
         )
         self.data_validator = DataValidator()
         self.feature_engineer = FeatureEngineer()
@@ -54,6 +59,8 @@ class TrainingPipeline:
             if current_uri.startswith("file:") or current_uri == "./mlruns":
                 mlflow.set_tracking_uri("sqlite:///mlflow.db")
                 logger.info("Using SQLite MLflow backend for local development")
+        if mlflow_config.get("registry_uri"):
+            mlflow.set_registry_uri(mlflow_config["registry_uri"])
 
         self.experiment_name = mlflow_config.get("experiment_name", "default_experiment")
         mlflow.set_experiment(self.experiment_name)

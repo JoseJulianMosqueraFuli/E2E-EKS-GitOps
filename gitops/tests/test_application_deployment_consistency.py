@@ -89,7 +89,7 @@ REQUIRED_DESTINATION_FIELDS = {"name", "namespace"}
 
 # Environment-specific target revisions
 ENV_TARGET_REVISIONS = {
-    "dev": "develop",
+    "dev": "main",
     "staging": "staging",
     "production": "main",
 }

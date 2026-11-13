@@ -59,6 +59,7 @@ case "${1:-install}" in
     install_argocd
     verify_installation
     echo "Controllers ready. Configure cluster values, then run: ENVIRONMENT=$ENVIRONMENT $0 reconcile"
+    echo "Enable this environment's applications with: ENVIRONMENT=$ENVIRONMENT $0 applications"
     ;;
   flux) install_flux ;;
   argocd) install_argocd ;;
@@ -72,6 +73,10 @@ case "${1:-install}" in
     kc -n flux-system wait --for=condition=Ready gitrepository/flux-system --timeout=180s
     kc -n flux-system wait --for=condition=Ready kustomization/flux-system --timeout=900s
     ;;
+  applications)
+    verify_installation
+    kc apply -k "$GITOPS_DIR/applications/projects/overlays/$ENVIRONMENT"
+    ;;
   verify) verify_installation ;;
-  *) echo "Usage: $0 [install|flux|argocd|reconcile|verify]" >&2; exit 1 ;;
+  *) echo "Usage: $0 [install|flux|argocd|reconcile|applications|verify]" >&2; exit 1 ;;
 esac

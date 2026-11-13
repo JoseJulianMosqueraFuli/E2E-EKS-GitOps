@@ -27,7 +27,7 @@ spec:
       - list:
           elements:
           - environment: dev
-            branch: develop
+            branch: main
             clusterName: mlops-dev-cluster
       template:
         metadata:

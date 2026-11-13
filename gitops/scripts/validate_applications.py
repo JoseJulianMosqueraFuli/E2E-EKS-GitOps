@@ -19,12 +19,19 @@ CLUSTER_KINDS = {
 }
 
 
-def validate_applications(gitops_root=GITOPS_ROOT, environment=None):
+def validate_applications(
+    gitops_root: Path = GITOPS_ROOT,
+    environment: str | None = None,
+    application_set: dict | None = None,
+    app_project: dict | None = None,
+) -> tuple[int, list[str]]:
     root = Path(gitops_root)
-    project = yaml.safe_load(
-        (root / "applications/projects/mlops-core.yaml").read_text()
+    project = (
+        app_project
+        if app_project is not None
+        else yaml.safe_load((root / "applications/projects/mlops-core.yaml").read_text())
     )["spec"]
-    applications = generate_applications(root)
+    applications = generate_applications(root, application_set=application_set)
     errors = []
     names = set()
     count = 0
@@ -40,6 +47,10 @@ def validate_applications(gitops_root=GITOPS_ROOT, environment=None):
         if source["repoURL"] not in project["sourceRepos"]:
             errors.append(f"Unauthorized repository: {source['repoURL']}")
         destination = spec["destination"]
+        destination_key = "name" if destination.get("name") else "server"
+        if not destination.get(destination_key):
+            errors.append(f"Missing destination cluster: {metadata['name']}")
+            continue
         if not isinstance(spec["syncPolicy"]["automated"]["prune"], bool):
             errors.append(f"Invalid prune type: {metadata['name']}")
         if type(spec["revisionHistoryLimit"]) is not int:
@@ -71,7 +82,8 @@ def validate_applications(gitops_root=GITOPS_ROOT, environment=None):
             )
             namespace = resource["metadata"].get("namespace", destination["namespace"])
             if not any(
-                d.get("name") == destination.get("name") and d["namespace"] == namespace
+                d.get(destination_key) == destination[destination_key]
+                and d["namespace"] == namespace
                 for d in project["destinations"]
             ):
                 errors.append(f"{metadata['name']}: unauthorized namespace {namespace}")

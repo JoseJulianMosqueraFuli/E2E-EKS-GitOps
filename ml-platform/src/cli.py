@@ -7,6 +7,7 @@ Provides commands for training, inference, validation, and sample data generatio
 
 import json
 import os
+from dataclasses import asdict
 
 import click
 
@@ -40,8 +41,14 @@ def train_cmd(data_path, config_dir, config_name, environment):
     if not config_manager.validate_config(config):
         raise click.ClickException("Invalid configuration")
 
-    pipeline = TrainingPipeline()
-    pipeline.config = config.__dict__
+    pipeline_config = asdict(config)
+    preprocessing = pipeline_config["preprocessing"]
+    preprocessing["feature_selection"] = {
+        "enabled": preprocessing.pop("feature_selection_enabled"),
+        "method": preprocessing.pop("feature_selection_method"),
+        "k": preprocessing.pop("feature_selection_k"),
+    }
+    pipeline = TrainingPipeline(config=pipeline_config)
     results = pipeline.run_pipeline(data_path)
 
     click.echo(f"Training completed! Run ID: {results['run_id']}")
