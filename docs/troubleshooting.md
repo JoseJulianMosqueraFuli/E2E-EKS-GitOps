@@ -82,7 +82,7 @@ controllers, provision storage or verify network connectivity.
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| Service `litmus-chaos-exporter` is rejected | `prometheus.io/*` keys were under `metadata.labels`, where `/` is not allowed | Moved to `metadata.annotations`; a regression test checks labels (`47b8228`) |
+| Service `litmus-chaos-exporter` is rejected | Scrape configuration was stored under `metadata.labels`; `/metrics` is invalid as a label value | Moved to `metadata.annotations`; a regression test checks labels (`47b8228`) |
 | Workflow scripts fail: kubectl tries `http://localhost:8080` | The script containers had no kubeconfig | `KUBECONFIG=/chaos/kubeconfig`, built from the ServiceAccount CA and `tokenFile` (`cb0d779`) |
 | `prepare-canary` in `ImagePullBackOff` with a malformed `mlops-platform:0.1.0` reference | Account/region replacements reached WorkflowTemplate image fields that the Kustomize image transformer did not know | `images-config.yaml` declares the WorkflowTemplate image paths (`b89faa0`) |
 | Cleanup check fails after `Stop` | Engines end in `stopped`, not `completed`, when the workflow is cancelled | The engine wait accepts both states and reports the actual one (`fada72f`) |

@@ -92,7 +92,7 @@ estos límites describen el diseño previsto, no una comprobación de que todos 
 
 Para reproducir una comprobación, usa las versiones fijadas en [CI](../.github/workflows/ci.yml),
 los Dockerfiles y los lockfiles. El procedimiento del backend S3 requiere Terraform 1.11 o posterior
-para `use_lockfile`, aunque algunas raíces acepten versiones anteriores. GitHub Actions usa OIDC;
+para `use_lockfile`, como declaran las raíces de los entornos. GitHub Actions usa OIDC;
 los comandos del operador requieren un perfil/sesión AWS autorizado y acceso de red al API de EKS.
 
 ## Dependencias Clave
@@ -118,7 +118,7 @@ Estas versiones describen la configuración del repositorio; el lockfile registr
 ### Empieza aquí: GitHub Actions
 
 1. Abre un pull request hacia una rama cubierta por [CI Pipeline](../.github/workflows/ci.yml).
-   Su job de Terraform comprueba dev, staging y prod sin credenciales AWS.
+   Su job de Terraform comprueba dev, staging, prod y account sin credenciales AWS.
 2. Ejecuta **Actions → E2E (kind) → Run workflow** para comprobar entrenamiento, evaluación, registro,
    backup/restore, Chaos y servicio de modelos. Las imágenes y el clúster temporal corren en el runner.
    Revisa los resultados y la evidencia retenida; que exista una prueba no demuestra que haya aprobado.
@@ -142,8 +142,7 @@ poetry run python -m src.cli --help
 ```
 
 Sigue el [inicio rápido local](quick-start-guide.md) para generar datos, configurar MLflow localmente,
-entrenar, seleccionar los artefactos de modelo/preprocesamiento correspondientes y preparar datos de
-inferencia sin target. Incluye resultados esperados para comprobar el flujo sin una cuenta AWS. El
+entrenar por pasos, evaluar, registrar y predecir con el pipeline completo guardado en MLflow. Incluye resultados esperados para comprobar el flujo sin una cuenta AWS. El
 [README del componente ML](../ml-platform/README.md) explica los extras y las etapas de las imágenes.
 
 ### Opción B: preparación del despliegue AWS
@@ -261,8 +260,8 @@ los overlays, por lo que debes inspeccionar el script antes de usarlo para otro 
 ### CLI de la Plataforma ML
 
 Ejecuta desde `ml-platform/` dentro del entorno Poetry. El
-[inicio rápido](quick-start-guide.md) cubre los comandos `train` e `inference`;
-`validate` requiere además el extra `validation`.
+[inicio rápido](quick-start-guide.md) usa comandos `step` y predicciones desde el registro.
+El comando separado `validate` requiere además el extra `validation`.
 
 Los comandos `step` son la interfaz de las tareas Argo en la imagen compartida `mlops-platform`:
 
@@ -294,7 +293,7 @@ Consulta las [salidas de los pasos](../ml-platform/README.md#pipeline-steps-srcc
 
 | Workflow                    | Qué hace                                                               |
 | --------------------------- | ---------------------------------------------------------------------- |
-| [ci.yml](../.github/workflows/ci.yml)                    | Validación de Terraform para dev/staging/prod, Kubernetes, Python y Helm + seguridad |
+| [ci.yml](../.github/workflows/ci.yml)                    | Validación de Terraform para dev/staging/prod/account, Kubernetes, Python y Helm + seguridad |
 | [terraform-plan.yml](../.github/workflows/terraform-plan.yml)        | Planes iniciales AWS manuales mediante OIDC de lectura; sin apply |
 | [ml-platform-image.yml](../.github/workflows/ml-platform-image.yml)     | Tests dentro de la imagen; publica `mlops-platform` en GHCR (amd64, tags `sha-`) |
 | [e2e-kind.yml](../.github/workflows/e2e-kind.yml) | Construye imágenes y comprueba entrenamiento, backup/restore, Chaos y servicio de modelos en kind |

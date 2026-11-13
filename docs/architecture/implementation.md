@@ -57,7 +57,7 @@ See the [basic Mermaid flows](flows.md) for architecture, training, model rollou
 | Monitoring          | Prometheus + Grafana                    | Metrics & dashboards            |
 | Drift Detection     | Evidently 0.7 (`monitoring` extra)      | Data drift detection            |
 | Data Validation     | Great Expectations 1.x (`validation` extra) | Data quality validation     |
-| ML Framework        | scikit-learn (>=1.3)                    | Model training                  |
+| ML Framework        | scikit-learn (>=1.4.2)                    | Model training                  |
 | Container image     | `mlops-platform` (one image, all steps) | Runs every pipeline step        |
 
 ### GitOps & Security
@@ -201,7 +201,7 @@ E2E-EKS-GitOps/
 - **VPC**: Public/private subnets, NAT gateway, route tables
 - **EKS**: Control plane, managed node groups, OIDC provider, IRSA roles
 - **S3**: Raw data, curated data, model artifacts buckets with lifecycle policies (IA → Glacier)
-- **ECR**: Trainer (`mlops-platform` image), inference, feature-transformer and mlflow-server repos with vulnerability scanning (tags immutable in prod)
+- **ECR**: Trainer (`mlops-platform` image), inference, feature-transformer and mlflow-server repos with vulnerability scanning (tags immutable in all environments)
 - **Glue**: Data catalogs, crawlers (scheduled daily), data quality rulesets
 
 #### Environments
@@ -288,16 +288,17 @@ installs all of them plus tooling) and heavy modules are imported lazily.
 **Namespaces**:
 
 - `mlflow`: MLflow tracking server + PostgreSQL + Versity Gateway (S3-compatible artifacts in kind, dev and staging; prod uses S3). The gateway resources keep their `mlflow-minio` names (backlog #57). Runs the project's own `mlflow-server` image (MLflow 3.17.2 + psycopg2 + boto3; the official image has neither driver); init containers derive hosts from the backend URI / S3 endpoint, so they work with any overlay prefix
-- `kubeflow`: Kubeflow Pipelines UI (deployed via manifests in `gitops/applications/apps/kubeflow/`)
+- `kubeflow`: Kubeflow Pipelines API manifests in `gitops/applications/apps/kubeflow/`; this base does not include a UI Deployment
 - `kserve`: KServe v0.21.0 in `Standard` mode, installed by Flux HelmReleases from `gitops/applications/apps/kserve/` after the cert-manager addon (`MLOPS_TOOLS=kserve make mlops-install` runs the same steps). Predictors run `step serve` from the `mlops-platform` image
 - `models`: InferenceServices declared in Git (`gitops/applications/apps/model-serving/`, ArgoCD app `model-serving-<env>`). `model-deployment-template` rolls out the version behind `@champion`, verifies it and rolls back on failure; see the [KServe guide](../../k8s/mlops-stack/kserve/README.md#deploy-a-new-version)
-- `monitoring`: Prometheus + Grafana + Alertmanager + ArgoCD Notifications + Evidently drift detection
+- `monitoring`: Prometheus + Grafana + Alertmanager
+- `ml-monitoring`: Evidently service and drift detection jobs from the monitoring application
 - `argo-workflows`: Argo Workflows v4.0.13 (`--auth-mode=client`, emissary executor, CRDs applied server-side); training template on the `mlops-platform` image; per-environment step settings via optional `ml-step-env` ConfigMap / `ml-step-credentials` Secret
 - `feast`: Feature store server with Redis online store
 - `external-secrets`: External Secrets Operator for AWS Secrets Manager
 - `istio-system`: Istio service mesh (mTLS policies in `gitops/applications/apps/istio/`)
 - `gatekeeper-system`: namespace declared for Gatekeeper constraints; the controller installation is missing (#79)
-- `argocd`: ArgoCD controllers and applications
+- `argocd`: ArgoCD controllers, applications and Notifications
 
 **Security**:
 
@@ -372,7 +373,7 @@ CRDs without installing that operator (#88), so their first sync is blocked unti
 
 - `drift_detector.py`: Evidently-based data drift detection
 - `model_monitor.py`: Model performance monitoring
-- `monitoring_service.py`: HTTP service exposing drift reports at `/health` and `/drift-report`
+- `monitoring_service.py`: HTTP service with `/health`, `/metrics`, `/drift/check` and `/monitoring/run`
 - `metrics_exporter.py`: Prometheus metrics exporter
 - `run_drift_check.py`: Standalone drift check script
 - Kubernetes CronJob for scheduled drift checks (`gitops/applications/apps/monitoring/base/drift-cronjob.yaml`)
@@ -443,7 +444,7 @@ that required CRDs, storage classes or network permissions exist in a live clust
 
 - Validates YAML syntax and GitOps checkpoints
 - Runs property-based tests (Hypothesis)
-- Creates PRs with detailed checklists
+- Creates or reuses a pull request between the validated source and target branches
 - Production review is enforced through repository branch protection, which must be configured separately
 
 ---
@@ -465,8 +466,8 @@ backup and recovery. The [GitOps setup guide](../../gitops/SETUP.md) explains bo
 prerequisites and diagnostics. These steps require resolving the documented first-deployment blockers;
 they are not an already validated AWS installation procedure.
 
-`make quickstart-dev` invokes Terraform apply and installs workloads. `make mlops-*` writes to the
-current cluster. Use them only as deliberate deployment operations after reviewing the target context
+`make quickstart-dev` invokes Terraform apply and installs workloads. The `mlops-install`,
+`mlops-core`, `mlops-full` and `mlops-uninstall` targets write to the current cluster. Use them only as deliberate deployment operations after reviewing the target context
 and configuration; they are not local validation commands.
 
 ---
@@ -518,22 +519,10 @@ and configuration; they are not local validation commands.
 
 ### ML Platform Config
 
-YAML-based configuration with environment overlays:
-
-```yaml
-data:
-  source: "s3"
-  s3_bucket: "my-ml-data"
-  target_column: "label"
-model:
-  type: "classification"
-  algorithm: "random_forest"
-  hyperparameters:
-    n_estimators: 100
-mlflow:
-  tracking_uri: "http://mlflow-server:5000"
-  experiment_name: "production_models"
-```
+The Argo `step` commands use CLI options and MLflow/AWS environment variables. The separate
+`ConfigManager` and `TrainingPipeline` APIs use different YAML schemas; they are not interchangeable.
+See the [ML configuration guide](../ml-platform-guide.md#configuración) and the
+[local walkthrough](../quick-start-guide.md) for the supported entry point and concrete examples.
 
 ### Platform Configuration (`gitops/platform/aws.env`)
 

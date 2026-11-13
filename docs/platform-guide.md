@@ -91,7 +91,7 @@ the layer boundaries describe the intended design, not proof that every resource
 
 Use the versions pinned in [CI](../.github/workflows/ci.yml), the Dockerfiles and lockfiles when
 reproducing a check. The S3 backend procedure requires Terraform 1.11 or later for `use_lockfile`,
-even though some root declarations accept older versions. GitHub Actions uses OIDC; operator commands
+as declared in the environment roots. GitHub Actions uses OIDC; operator commands
 need an authorized AWS CLI profile/session and network access to the EKS API.
 
 ## Key Dependencies
@@ -117,7 +117,7 @@ These versions describe the committed configuration; the lockfile records exact 
 ### Start here: GitHub Actions
 
 1. Open a pull request against a branch covered by [CI Pipeline](../.github/workflows/ci.yml).
-   Its Terraform job checks dev, staging and prod without AWS credentials.
+   Its Terraform job checks dev, staging, prod and account without AWS credentials.
 2. Run **Actions → E2E (kind) → Run workflow** to exercise training, evaluation, registration,
    backup/restore, Chaos and serving. Images and the temporary cluster run on the hosted runner.
    Inspect the job results and retained evidence; the existence of a check does not establish a pass.
@@ -141,7 +141,7 @@ poetry run python -m src.cli --help
 ```
 
 Follow the [local quick start](quick-start-guide.md) for sample data, local MLflow configuration,
-training, matching model/preprocessing artifacts and feature-only inference data. It identifies
+step training, evaluation, registration and predictions using the complete pipeline stored in MLflow. It identifies
 expected outputs so you can check the result without an AWS account. The
 [ML component README](../ml-platform/README.md) explains dependency extras and container stages.
 
@@ -195,7 +195,7 @@ The [architecture reference](architecture/implementation.md) explains ownership 
 ├── gitops/                   # GitOps source of truth (ArgoCD + Flux)
 │   ├── applications/         # ArgoCD applications
 │   │   ├── apps/             # mlflow, kubeflow, kserve, monitoring, gpu-operator
-│   │   ├── environments/     # Per-environment overlays (dev/staging/production)
+│   │   ├── environments/     # Environment configuration
 │   │   └── projects/         # ArgoCD projects + ApplicationSet
 │   ├── charts/               # Helm charts (mlflow, kserve, kubeflow-pipelines, monitoring-stack)
 │   ├── infrastructure/       # Flux-managed cluster infrastructure
@@ -259,8 +259,8 @@ does not select every application overlay, so inspect the script before using it
 ### ML Platform CLI
 
 Run from `ml-platform/` in the Poetry environment. The
-[quick start](quick-start-guide.md) covers the `train` and `inference` commands;
-`validate` additionally needs the `validation` extra.
+[quick start](quick-start-guide.md) uses `step` commands and registry-based predictions.
+The separate `validate` command additionally needs the `validation` extra.
 
 The `step` commands are the interface used by Argo tasks in the shared `mlops-platform` image:
 
@@ -292,7 +292,7 @@ See [pipeline step outputs](../ml-platform/README.md#pipeline-steps-srccli-step)
 
 | Workflow                       | What it does                                                          |
 | ------------------------------ | --------------------------------------------------------------------- |
-| [ci.yml](../.github/workflows/ci.yml)                       | Terraform validation for dev/staging/prod, Kubernetes, Python and Helm + security scan |
+| [ci.yml](../.github/workflows/ci.yml)                       | Terraform validation for dev/staging/prod/account, Kubernetes, Python and Helm + security scan |
 | [terraform-plan.yml](../.github/workflows/terraform-plan.yml)           | Manual initial AWS plans through read-only OIDC; no apply |
 | [ml-platform-image.yml](../.github/workflows/ml-platform-image.yml)        | Tests inside the image; publishes `mlops-platform` to GHCR (amd64, `sha-` tags) |
 | [e2e-kind.yml](../.github/workflows/e2e-kind.yml) | Builds images and runs training, backup/restore, Chaos and serving on kind |

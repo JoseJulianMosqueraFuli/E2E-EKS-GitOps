@@ -35,7 +35,7 @@ recovery remains necessary in those cases. `annotationCheck: "false"` is explici
 workflows select their targets and do not depend on an absent workload opt-in annotation.
 
 Network partition remains disabled (#59); EC2 stop/termination is not enabled (#58). See the
-[current backlog](../../../../docs/project/backlog.md#revision-operativa--2026-10-20) and the
+[current backlog](../../../../docs/project/backlog.md) and the
 [bootstrap/recovery contract](../../../../docs/architecture/platform-runtime-config.md).
 
 Regression checks: [`test_chaos_safety.py`](../../../tests/test_chaos_safety.py) and
