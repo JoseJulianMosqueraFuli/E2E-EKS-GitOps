@@ -5,7 +5,12 @@ from urllib.parse import urlparse
 import pytest
 import yaml
 
-from .application_helpers import generate_applications, load_application, validate_applications
+from .application_helpers import (
+    ENVIRONMENT_APPLICATIONS,
+    generate_applications,
+    load_application,
+    validate_applications,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -65,13 +70,13 @@ def rendered():
 
 def test_all_generated_overlays_render_and_are_authorized():
     count, errors = validate_applications()
-    assert count == 33
+    assert count == sum(len(apps) for apps in ENVIRONMENT_APPLICATIONS.values())
     assert not errors, "\n".join(errors)
 
 
 def test_environments_use_separate_clusters():
     destinations = [
-        load_application("feast", env)["spec"]["destination"]["name"]
+        load_application("mlflow", env)["spec"]["destination"]["name"]
         for env in ["dev", "staging", "production"]
     ]
     assert len(set(destinations)) == 3

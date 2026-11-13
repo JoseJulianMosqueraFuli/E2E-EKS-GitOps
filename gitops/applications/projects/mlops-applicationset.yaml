@@ -12,36 +12,18 @@ spec:
           - app: mlflow
             namespace: mlflow
             component: tracking-server
-          - app: kubeflow
-            namespace: kubeflow
-            component: pipelines
           - app: kserve
             namespace: kserve
             component: model-serving
           - app: model-serving
             namespace: models
             component: inference
-          - app: monitoring
-            namespace: monitoring
-            component: observability
           - app: argo-workflows
             namespace: argo-workflows
             component: workflow-engine
-          - app: feast
-            namespace: feast
-            component: feature-store
           - app: external-secrets
             namespace: external-secrets
             component: secret-management
-          - app: gatekeeper
-            namespace: gatekeeper-system
-            component: policy-enforcement
-          - app: istio
-            namespace: istio-system
-            component: service-mesh
-          - app: chaos
-            namespace: litmus
-            component: chaos-engineering
       - list:
           elements:
           - environment: dev
@@ -85,7 +67,7 @@ spec:
             - PruneLast=true
             - ApplyOutOfSyncOnly=true
             retry:
-              limit: 5
+              limit: 10
               backoff:
                 duration: 5s
                 factor: 2

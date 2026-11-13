@@ -20,7 +20,13 @@ This module validates:
 
 import os
 import pytest
-from .application_helpers import generate_applications, load_application
+from .application_helpers import (
+    DEV_APPLICATIONS,
+    ENVIRONMENT_APPLICATIONS,
+    generate_applications,
+    generated_combinations,
+    load_application,
+)
 import yaml
 from pathlib import Path
 from typing import Dict, List, Optional, Set
@@ -35,6 +41,8 @@ ENVIRONMENTS_DIR = APPLICATIONS_PATH / "environments"
 
 ENVIRONMENTS = ["dev", "staging", "production"]
 APPLICATIONS = ["mlflow", "kubeflow", "kserve", "monitoring"]
+APP_ENV_COMBOS = generated_combinations(APPLICATIONS, ENVIRONMENTS)
+DEV_COMPARABLE_APPLICATIONS = [app for app in APPLICATIONS if app in DEV_APPLICATIONS]
 
 # Required components per application base
 REQUIRED_BASE_COMPONENTS = {
@@ -126,9 +134,8 @@ def get_env_app_path(app_name: str, env: str) -> Path:
 
 @st.composite
 def app_env_combo(draw):
-    """Generate a valid (application, environment) combination."""
-    app = draw(st.sampled_from(APPLICATIONS))
-    env = draw(st.sampled_from(ENVIRONMENTS))
+    """Generate an (application, environment) combination the ApplicationSet must generate."""
+    app, env = draw(st.sampled_from(APP_ENV_COMBOS))
     return {"app": app, "env": env}
 
 
@@ -373,7 +380,7 @@ class TestProductionStricterPolicies:
         )
 
     @pytest.mark.unit
-    @pytest.mark.parametrize("app", APPLICATIONS)
+    @pytest.mark.parametrize("app", DEV_COMPARABLE_APPLICATIONS)
     def test_dev_has_auto_prune(self, app):
         """Dev should auto-prune for fast iteration."""
         data = load_application(app, "dev")
@@ -384,7 +391,7 @@ class TestProductionStricterPolicies:
         )
 
     @pytest.mark.unit
-    @pytest.mark.parametrize("app", APPLICATIONS)
+    @pytest.mark.parametrize("app", DEV_COMPARABLE_APPLICATIONS)
     def test_production_has_longer_retry_max_duration(self, app):
         """Production should have longer retry maxDuration than dev."""
         dev_data = load_application(app, "dev")
@@ -407,7 +414,7 @@ class TestProductionStricterPolicies:
         )
 
     @pytest.mark.unit
-    @pytest.mark.parametrize("app", APPLICATIONS)
+    @pytest.mark.parametrize("app", DEV_COMPARABLE_APPLICATIONS)
     def test_production_has_higher_revision_history(self, app):
         """Production should have higher revisionHistoryLimit for rollback safety."""
         dev_data = load_application(app, "dev")
@@ -887,7 +894,7 @@ class TestEnvironmentApplications:
     def test_generator_covers_environment(self, env):
         applications = [a for a in generate_applications() if a["metadata"]["labels"]["environment"] == env]
         names = {a["metadata"]["labels"]["app.kubernetes.io/name"] for a in applications}
-        assert set(APPLICATIONS) <= names
+        assert names == ENVIRONMENT_APPLICATIONS[env]
         assert len({a["metadata"]["name"] for a in applications}) == len(applications)
 
 

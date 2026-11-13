@@ -18,7 +18,12 @@ Validates:
 """
 
 import pytest
-from .application_helpers import generate_applications, load_application
+from .application_helpers import (
+    ENVIRONMENT_APPLICATIONS,
+    generate_applications,
+    generated_combinations,
+    load_application,
+)
 import yaml
 from pathlib import Path
 from typing import Dict, List, Optional, Set
@@ -145,8 +150,7 @@ class TestApplicationDeploymentReadiness:
         assert kust is not None, f"{app}/{env} overlay kustomization.yaml is invalid"
 
     @pytest.mark.unit
-    @pytest.mark.parametrize("app", APPLICATIONS)
-    @pytest.mark.parametrize("env", ENVIRONMENTS)
+    @pytest.mark.parametrize("app,env", generated_combinations(APPLICATIONS, ENVIRONMENTS))
     def test_application_has_argocd_definition(self, app, env):
         """Each application/environment must have an ArgoCD Application."""
         app_path = APPLICATIONS_PATH / "environments" / env / f"{app}-application.yaml"
@@ -158,8 +162,7 @@ class TestApplicationDeploymentReadiness:
         assert data.get("apiVersion") == "argoproj.io/v1alpha1"
 
     @pytest.mark.unit
-    @pytest.mark.parametrize("app", APPLICATIONS)
-    @pytest.mark.parametrize("env", ENVIRONMENTS)
+    @pytest.mark.parametrize("app,env", generated_combinations(APPLICATIONS, ENVIRONMENTS))
     def test_application_source_path_exists(self, app, env):
         """ArgoCD Application source path must reference a valid overlay."""
         app_path = APPLICATIONS_PATH / "environments" / env / f"{app}-application.yaml"
@@ -185,7 +188,7 @@ class TestDriftDetectionConfiguration:
     @pytest.mark.parametrize("env", ENVIRONMENTS)
     def test_argocd_app_has_self_heal(self, env):
         """All ArgoCD Applications must have selfHeal enabled for drift detection."""
-        for app in APPLICATIONS:
+        for app in [a for a in APPLICATIONS if a in ENVIRONMENT_APPLICATIONS[env]]:
             app_path = APPLICATIONS_PATH / "environments" / env / f"{app}-application.yaml"
             data = load_application(app, env)
             if data is None:

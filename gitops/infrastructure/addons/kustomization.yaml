@@ -9,6 +9,7 @@ resources:
   - ebs-csi-driver
   - cluster-autoscaler
   - cert-manager
+  - storage-classes
 
 commonLabels:
   app.kubernetes.io/name: addons
