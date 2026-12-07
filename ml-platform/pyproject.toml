@@ -36,38 +36,38 @@ dependencies = [
     "pyarrow>=14",
 
     "mlflow>=3.17.2,<3.18",
-    "sqlalchemy>=2.0.57,<2.1",
+    "sqlalchemy>=2.0.59,<2.1",
     "tenacity>=7,<9",
 
-    "click>=8.1",
-    "pyyaml>=6.0",
+    "click>=8.5.1",
+    "pyyaml>=6.0.4",
     "python-dotenv>=1.0",
     "requests>=2.31",
 
-    "boto3>=1.43.126",
+    "boto3>=1.44.19",
 
     "pillow (==13.0.0)",
 ]
 
 [project.optional-dependencies]
 validation = [
-    "great-expectations>=1.24.1,<2",
+    "great-expectations>=1.25.0,<2",
 ]
 monitoring = [
     "evidently>=0.7,<0.8",
     "prometheus-client>=0.20,<0.25",
-    "fastapi>=0.162.2",
-    "uvicorn[standard]>=0.23",
+    "fastapi>=0.165.2",
+    "uvicorn[standard]>=0.55.0",
 ]
 features = [
     "feast>=0.67,<0.68",
 ]
 dev = [
-    "great-expectations>=1.24.1,<2",
+    "great-expectations>=1.25.0,<2",
     "evidently>=0.7,<0.8",
     "prometheus-client>=0.20,<0.25",
-    "fastapi>=0.162.2",
-    "uvicorn[standard]>=0.23",
+    "fastapi>=0.165.2",
+    "uvicorn[standard]>=0.55.0",
     "feast>=0.67,<0.68",
     "pytest>=9.0.3,<10",
     "pytest-cov>=7,<8",
