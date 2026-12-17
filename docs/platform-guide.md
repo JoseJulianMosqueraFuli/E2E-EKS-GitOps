@@ -178,6 +178,24 @@ apply, configure kubeconfig for the deployed cluster and follow the GitOps boots
 Install each application through its chosen owner; the convenience `mlops-*` targets below are not a
 replacement for controller bootstrap or a reason to apply the same resource twice.
 
+#### Dev test window
+
+Dev runs in short windows. The foundation (KMS, S3, ECR and the publisher role) is created once and kept;
+the cluster, the VPC and the Glue catalog are created and removed in each window through the `cluster_enabled`
+variable ([decision](architecture/platform-runtime-config.md#decision-persistent-dev-foundation-2026-11-12)).
+Without `EXECUTE=1` the targets only print their steps:
+
+```bash
+make window-foundation EXECUTE=1   # once, before publishing the image
+make window-up EXECUTE=1           # cluster, aws.env/flux.env from outputs and GitOps bootstrap
+make window-down EXECUTE=1         # apps and PVCs, cluster and VPC, log group and leftover report
+make window-report                 # read-only: what is still billing
+```
+
+Each phase is logged with a UTC timestamp, so the window can be measured. Use `make window-down`, not
+`terraform destroy`: the latter also removes the foundation and needs the versioned buckets and ECR
+repositories emptied first.
+
 ## Project Structure
 
 Canonical application manifests live in `gitops/applications/apps/<app>/base/`, with environment

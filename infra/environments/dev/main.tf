@@ -216,6 +216,7 @@ module "ecr" {
 # Glue Data Catalog Module
 module "glue" {
   source = "../../modules/glue"
+  count  = var.cluster_enabled ? 1 : 0
 
   name_prefix = local.name_prefix
 

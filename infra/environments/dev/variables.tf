@@ -1,7 +1,7 @@
 # Development Environment Variables
 
 variable "cluster_enabled" {
-  description = "Create the VPC, EKS cluster and workload identities. false keeps only the persistent foundation (KMS, S3, ECR, Glue and the ECR publisher) between test windows."
+  description = "Create the VPC, EKS cluster, workload identities and the Glue catalog with its scheduled crawlers. false keeps only the persistent foundation (KMS, S3, ECR and the ECR publisher) between test windows."
   type        = bool
   default     = true
 }
@@ -51,13 +51,13 @@ variable "kubernetes_version" {
 variable "node_group_instance_types" {
   description = "List of instance types for the EKS Node Group"
   type        = list(string)
-  default     = ["t3.medium"]
+  default     = ["t3.large"]
 }
 
 variable "node_group_desired_size" {
   description = "Desired number of nodes"
   type        = number
-  default     = 2
+  default     = 3
 }
 
 variable "node_group_max_size" {

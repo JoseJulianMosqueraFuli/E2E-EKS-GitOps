@@ -33,17 +33,8 @@ patches:
     - op: replace
       path: /spec/path
       value: ./gitops/infrastructure/clusters/dev/layers/addons
-    - op: replace
+    - op: remove
       path: /spec/healthChecks
-      value:
-      - apiVersion: helm.toolkit.fluxcd.io/v2
-        kind: HelmRelease
-        name: cert-manager
-        namespace: flux-system
-      - apiVersion: apps/v1
-        kind: Deployment
-        name: ebs-csi-controller
-        namespace: kube-system
 - target:
     kind: Kustomization
     name: infrastructure-networking

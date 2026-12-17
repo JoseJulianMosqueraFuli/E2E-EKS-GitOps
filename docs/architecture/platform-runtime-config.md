@@ -42,6 +42,30 @@ The interface endpoint does not support TLS 1.3, so clients negotiate TLS 1.2. T
 NetworkPolicy allows 443 to the same block as MLflow. The `vpc-cni` add-on sets `enableNetworkPolicy`, so
 these rules apply from the first deployment; enforcement still needs an EKS test (backlog #59).
 
+## Decision: persistent dev foundation (2026-11-12)
+
+**Context.** Dev runs only in short test windows (at most 3 hours from apply to teardown). The ECR
+repositories, the KMS key, the buckets and the GitHub publisher lived in the same root as the VPC and the
+cluster, so every window had to publish the images again after `apply` and empty versioned buckets and
+ECR before `destroy`.
+
+**Options.** A separate Terraform root for the foundation, which must be wired into the backend
+bootstrap, `terraform-plan.yml`, Dependabot and the structure tests; or an on/off variable in the
+existing dev root.
+
+**Decision.** `cluster_enabled` in `infra/environments/dev` (default `true`) creates the `vpc`, `eks` and
+`workload_identity` modules and the Glue catalog, whose crawlers run on a daily schedule and would bill
+between windows. With `false` only KMS, S3, ECR and the ECR publisher remain.
+`scripts/aws-window.sh` drives the cycle: `foundation` before the first window, `up` and `down` around
+each window, and `report` for billable leftovers. Without `--execute` (`EXECUTE=1` in `make`) it only
+prints the steps. Staging and prod keep their single root: they are long-lived by design.
+
+**Consequences.** Images are published once, before a window, and `down` does not touch buckets or ECR.
+Between windows the state, the KMS key, the buckets and ECR stay in the account; that monthly cost
+has not been priced yet. `terraform destroy` still removes everything, so the buckets and repositories
+must be emptied first, including object versions and delete markers. The clusters created in each window
+reuse the same KMS key.
+
 ## AWS resources
 
 - Data and backup bucket names include the environment, account and region. Outputs are the integration
@@ -77,11 +101,24 @@ After the cloud configuration is reviewed and applied by the operator:
 5. Register the environment cluster in ArgoCD, publish dev images and verify application health before
    starting a fault.
 
+In dev, `make window-up EXECUTE=1` runs these steps: it applies with `cluster_enabled=true`, writes
+`aws.env` and `flux.env` from the Terraform outputs (keeping capacity values from an existing
+`flux.env`), then calls the installer with `install`, `reconcile` and `applications`. Each phase is logged
+with a UTC timestamp. `make window-down EXECUTE=1` deletes the ArgoCD applications and every
+PersistentVolumeClaim, waits until no EBS-backed PersistentVolume remains, applies
+`cluster_enabled=false`, deletes the control plane log group (#94) and lists leftovers: the cluster,
+every unattached EBS volume in the region, NAT gateways tagged `Environment=dev`,
+unassociated Elastic IPs and the log group. The Kubernetes cleanup has one budget
+(`WINDOW_CLEANUP_SECONDS`, 600 by default, half of it for the applications), and the claims are deleted
+even when the application step fails. If the cluster does not answer, it skips the Kubernetes cleanup and
+still tears down the cluster, so billing stops. `.github/workflows/e2e-kind-bootstrap.yml`
+rehearses the Flux layers and the ArgoCD application generation on kind (backlog #101).
+
 This sequence has not run yet. The static audit of 2026-11-11 found blockers in it: dev follows a
 `develop` branch that does not exist on origin (backlog #84); the ArgoCD Ingress keeps unresolved
 `${...}` values, which stops step 2 and the Flux `infrastructure-controllers` layer (#85); and no command
 or manifest performs the cluster registration in step 5 (#86). The applications then need a `gp3`
-StorageClass (#87), no Prometheus Operator kinds (#88), an S3 policy that accepts uploads without the SSE
+StorageClass (#87, declared in `addons/storage-classes` since 2026-11-12), no Prometheus Operator kinds (#88), an S3 policy that accepts uploads without the SSE
 header (#89) and one owner for the `mlflow` NetworkPolicies (#90).
 
 The Terraform roots declare an unconfigured S3 backend. Local checks use `init -backend=false`.

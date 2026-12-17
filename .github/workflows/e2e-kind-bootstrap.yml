@@ -1,0 +1,77 @@
+name: E2E bootstrap (kind)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "gitops/infrastructure/**"
+      - "gitops/applications/projects/**"
+      - "gitops/applications/bootstrap/**"
+      - "gitops/applications/apps/argo-workflows/**"
+      - "gitops/applications/apps/external-secrets/**"
+      - "gitops/applications/apps/kserve/**"
+      - "gitops/applications/apps/mlflow/**"
+      - "gitops/applications/apps/model-serving/**"
+      - "gitops/platform/**"
+      - "gitops/scripts/install-gitops-controllers.sh"
+      - "gitops/scripts/validate-*.py"
+      - "scripts/e2e/kind-bootstrap.sh"
+      - "Makefile"
+      - ".github/workflows/e2e-kind-bootstrap.yml"
+  pull_request:
+    branches: [main, staging]
+    paths:
+      - "gitops/infrastructure/**"
+      - "gitops/applications/projects/**"
+      - "gitops/applications/bootstrap/**"
+      - "gitops/applications/apps/argo-workflows/**"
+      - "gitops/applications/apps/external-secrets/**"
+      - "gitops/applications/apps/kserve/**"
+      - "gitops/applications/apps/mlflow/**"
+      - "gitops/applications/apps/model-serving/**"
+      - "gitops/platform/**"
+      - "gitops/scripts/install-gitops-controllers.sh"
+      - "gitops/scripts/validate-*.py"
+      - "scripts/e2e/kind-bootstrap.sh"
+      - "Makefile"
+      - ".github/workflows/e2e-kind-bootstrap.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-kind-bootstrap-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bootstrap:
+    name: Dev Flux layers and ArgoCD applications on kind
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Create kind cluster
+        uses: helm/kind-action@v1
+        with:
+          cluster_name: mlops-e2e
+          version: v0.33.0
+          kubectl_version: v1.37.0
+          node_image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+
+      - name: Rehearse the dev bootstrap
+        env:
+          KUBE_CONTEXT: kind-mlops-e2e
+        run: make e2e-kind-bootstrap
+
+      - name: Retain bootstrap evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: bootstrap-kind-evidence
+          path: test-results/bootstrap/
+          retention-days: 14
+          if-no-files-found: ignore

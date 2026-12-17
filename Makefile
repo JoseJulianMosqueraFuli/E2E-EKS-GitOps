@@ -210,13 +210,28 @@ backup-mlflow: ## Back up MLflow PostgreSQL to S3 using the deployed CronJob
 restore-mlflow: ## Restore BACKUP_KEY from S3 into a separate empty RESTORE_DATABASE
 	ENV=$(ENV) BACKUP_KEY="$(BACKUP_KEY)" RESTORE_DATABASE="$(RESTORE_DATABASE)" bash scripts/mlflow-backup.sh restore
 
+# Dev test window (dry-run unless EXECUTE=1)
+.PHONY: window-foundation window-up window-down window-report
+
+window-foundation: ## Keep only the persistent dev foundation: KMS, S3, ECR, ECR publisher
+	bash scripts/aws-window.sh foundation $(if $(filter 1,$(EXECUTE)),--execute)
+
+window-up: ## Create the dev cluster and bootstrap Flux, ArgoCD and the dev applications
+	bash scripts/aws-window.sh up $(if $(filter 1,$(EXECUTE)),--execute)
+
+window-down: ## Remove applications and volumes, then the dev cluster and network
+	bash scripts/aws-window.sh down $(if $(filter 1,$(EXECUTE)),--execute)
+
+window-report: ## List billable leftovers of the dev test window (read-only)
+	bash scripts/aws-window.sh report
+
 # Documentation
 docs: ## Generate documentation
 	@echo "Generating documentation..."
 	@echo "Infrastructure documentation available in docs/"
 	@echo "MLOps recommendations available in docs/proposals/enterprise-recommendations.md"
 
-.PHONY: e2e-kind-smoke e2e-kind-backup e2e-kind-chaos e2e-kind-serve
+.PHONY: e2e-kind-smoke e2e-kind-backup e2e-kind-chaos e2e-kind-serve e2e-kind-bootstrap
 
 e2e-kind-smoke: ## Run the training smoke on the GitHub Actions kind cluster
 	bash scripts/e2e/kind-smoke.sh
@@ -229,3 +244,6 @@ e2e-kind-chaos: ## Verify Litmus injection and cleanup on the GitHub Actions kin
 
 e2e-kind-serve: ## Serve the champion with KServe and compare it with the registry on kind
 	bash scripts/e2e/kind-serve.sh
+
+e2e-kind-bootstrap: ## Rehearse the dev Flux layers and ArgoCD applications on the GitHub Actions kind cluster
+	bash scripts/e2e/kind-bootstrap.sh

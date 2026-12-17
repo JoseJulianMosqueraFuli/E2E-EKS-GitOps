@@ -32,8 +32,8 @@ End-to-end MLOps platform on Amazon EKS: Terraform infra → EKS cluster → Git
 | `ml-platform/Dockerfile`, `Dockerfile.mlflow-server` | `mlops-platform` image (pipeline steps) and MLflow server image |
 | `ci-cd/future/` | Inactive GitLab CI, CircleCI and Jenkins configurations (not run; see its README) |
 | `scripts/` | Top-level automation (`setup-mlops-stack.sh`, `bootstrap-terraform-backend.sh`) |
-| `scripts/e2e/` | kind smoke test (CI only) |
-| `.github/workflows/` | Only active CI/CD: `ci.yml`, `ml-platform-image.yml`, `e2e-kind.yml`, `terraform-plan.yml`, `publish-ecr.yml`, `environment-promotion.yml` |
+| `scripts/e2e/` | kind smoke and bootstrap rehearsal (CI only) |
+| `.github/workflows/` | Only active CI/CD: `ci.yml`, `ml-platform-image.yml`, `e2e-kind.yml`, `e2e-kind-bootstrap.yml`, `terraform-plan.yml`, `publish-ecr.yml`, `environment-promotion.yml` |
 | `docs/` | Project documentation (`docs/README.md` is the hub) |
 | `docs/architecture/` | Platform architecture and implementation overview |
 | `docs/project/` | Canonical backlog and CRITICAL/HIGH findings |
@@ -77,6 +77,12 @@ make mlops-core ENV=dev                   # MLflow + Monitoring
 make mlops-full ENV=dev                   # + Kubeflow + KServe
 make mlops-status
 
+# Dev test window on AWS (dry-run unless EXECUTE=1; scripts/aws-window.sh)
+make window-foundation                    # KMS, S3, ECR, publisher only (cluster_enabled=false)
+make window-up EXECUTE=1                  # cluster + aws.env/flux.env from outputs + GitOps bootstrap
+make window-down EXECUTE=1                # apps and PVCs, then cluster_enabled=false, log group, leftovers
+make window-report                        # billable leftovers (read-only)
+
 # Python ML platform (uses Poetry). Extras: validation, monitoring, features; dev = all + tooling
 cd ml-platform && poetry install -E dev
 poetry run python -m src.cli create-sample data/sample.csv --n-samples 1000
@@ -94,6 +100,7 @@ poetry run pytest tests/ -v
 
 # End-to-end smoke test: runs only in GitHub Actions (.github/workflows/e2e-kind.yml),
 # which builds the images, creates kind and runs scripts/e2e/kind-smoke.sh. Not meant for local machines.
+# e2e-kind-bootstrap.yml rehearses the dev Flux layers and ArgoCD applications (scripts/e2e/kind-bootstrap.sh).
 
 # Validation (lint/format/typecheck/k8s/tf)
 make validate-all
@@ -128,7 +135,7 @@ These references replace per-tool rule files. MCP servers are read-only by polic
 - **Flux / ArgoCD ownership**: one layer per resource, including Namespaces and NetworkPolicies. Today Flux and ArgoCD both declare the `mlflow`, `kubeflow`, `kserve` and `monitoring` Namespaces and policies in `mlflow` (#90).
 - **AWS account / region**: never write them literally in manifests or docs. Use the `AWS_ACCOUNT_ID` / `AWS_REGION` placeholders and resolve them with Kustomize `replacements` from `gitops/platform/` (see its README). `gitops/platform/aws.env` is gitignored.
 - **Images**: pipeline steps and model serving run on the single `mlops-platform` image (`ml-platform/Dockerfile`); add a `step` subcommand instead of a new image. Deployments move the `@champion` alias; do not reintroduce per-model image builds. CI builds only `linux/amd64` (EKS nodes are x86).
-- **AWS costs**: `make test` and `make apply` hit real AWS. Prefer `test-terraform-plan` for CI/local validation.
+- **AWS costs**: `make test`, `make apply` and `make window-* EXECUTE=1` hit real AWS. Prefer `test-terraform-plan` for CI/local validation. Dev keeps a persistent foundation between windows; tear down the cluster with `make window-down`, not `terraform destroy`.
 
 ## Known open work (see `docs/project/critical.md` / `docs/project/backlog.md`)
 
@@ -136,7 +143,7 @@ These references replace per-tool rule files. MCP servers are read-only by polic
 - HIGH-006 / HIGH-007 are corrected in code: monitoring and pipeline images are versioned; CI image builds and the full KServe path still need verification (#52/#53).
 - HIGH-001: Terraform S3 backend activation (account available; run `scripts/bootstrap-terraform-backend.sh <env> "$AWS_REGION"`).
 - HIGH-003 (reopened): the restricted `eks_nodes` security group is not attached to the nodes; attaching it needs a node egress decision. The `vpc-cni` add-on sets `enableNetworkPolicy` (since `b2f76b5`), so NetworkPolicies apply from the first deployment; enforcement still needs an EKS test (#59).
-- First-deploy blockers from the static audit of 2026-11-11 (#84–#91): dev Flux and ArgoCD follow a `develop` branch that does not exist on origin; the ArgoCD Ingress keeps unresolved `${...}` values; no cluster registration and an ApplicationSet that generates every app and environment; no `gp3` StorageClass; `ServiceMonitor`/`PrometheusRule` without Prometheus Operator; an S3 bucket policy that denies uploads without the SSE header; `mlflow` NetworkPolicies that block the predictor; and a `publish-ecr.yml` that cannot run twice against immutable tags.
+- First-deploy blockers from the static audit of 2026-11-11 (#84–#91): dev Flux and ArgoCD follow a `develop` branch that does not exist on origin; the ArgoCD Ingress keeps unresolved `${...}` values; no cluster registration; `ServiceMonitor`/`PrometheusRule` without Prometheus Operator; an S3 bucket policy that denies uploads without the SSE header; `mlflow` NetworkPolicies that block the predictor; and a `publish-ecr.yml` that cannot run twice against immutable tags. The `gp3` StorageClass (#87) and the dev application scope (#99) are corrected in code since 2026-11-12.
 - Before the first AWS deployment: apply/configure the implemented ArgoCD renderer (#48), IRSA roles (#50), unique buckets (#51), ECR OIDC publisher (#55) and controller bootstrap (#61). Other app AWS contracts remain open (#49). Chaos and backup pass in kind CI (#54/#62, `991bcd3`); the serving E2E (#52) needs a green run, then EKS data probes (#63) and zone recovery (#64). Promotion of the same ECR digest is tracked in #65.
 - Many MEDIUM/LOW items in `docs/project/backlog.md` (Istio mTLS gaps, Gatekeeper coverage, Helm chart hardening, ML platform debt).
 
@@ -158,4 +165,4 @@ These references replace per-tool rule files. MCP servers are read-only by polic
 - `.agents/` — source of truth for AI agent rules (`rules/`) and MCP servers (`mcp/servers.json`). See `.agents/README.md`.
 - `CLAUDE.md`, `.github/copilot-instructions.md`, `.kiro/settings/mcp.json`, `.vscode/mcp.json`, `.mcp.json` — **generated** by `make agents-sync`; do not edit by hand. Shared rules stay in `.agents/`; per-tool rule copies are not generated.
 
-*Last updated: 2026-11-11*
+*Last updated: 2026-11-12*

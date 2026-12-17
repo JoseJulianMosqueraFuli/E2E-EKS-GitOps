@@ -21,6 +21,9 @@
 | CloudWatch | — | — | $10.00 |
 | **TOTAL base** | **~$0.28** | **~$7.26** | **~$232** |
 
+> Dev defaults to 3 × t3.large since 2026-11-12 (~$0.25/h for the nodes); see the test window
+> estimate in the [backlog](project/backlog.md#prueba-en-aws-planificada--2026-11-15).
+
 > MLflow, KServe, ArgoCD, Litmus, Prometheus, Grafana, and other pods run on the
 > same EC2 nodes. They do not generate extra compute cost unless they trigger
 > the cluster autoscaler.

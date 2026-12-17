@@ -179,6 +179,24 @@ para el clúster desplegado y sigue la secuencia de bootstrap GitOps. Instala ca
 de su propietario; los comandos auxiliares `mlops-*` de abajo no sustituyen el bootstrap de controladores
 ni justifican aplicar el mismo recurso dos veces.
 
+#### Ventana de prueba en dev
+
+Dev se usa en ventanas cortas. La fundación (KMS, S3, ECR y el rol publicador) se crea una vez y se
+conserva; el clúster, la VPC y el catálogo de Glue se crean y se eliminan en cada ventana con la variable
+`cluster_enabled` ([decisión](architecture/platform-runtime-config.md#decision-persistent-dev-foundation-2026-11-12)).
+Sin `EXECUTE=1` los comandos solo imprimen los pasos:
+
+```bash
+make window-foundation EXECUTE=1   # una vez, antes de publicar la imagen
+make window-up EXECUTE=1           # clúster, aws.env/flux.env desde los outputs y bootstrap GitOps
+make window-down EXECUTE=1         # apps y PVC, clúster y VPC, log group y reporte de sobrantes
+make window-report                 # solo lectura: lo que sigue facturando
+```
+
+Cada fase queda en un log con hora UTC, para medir la ventana. Usa `make window-down`, no
+`terraform destroy`: este último también borra la fundación y exige vaciar antes los buckets
+versionados y los repos ECR.
+
 ## Estructura del Proyecto
 
 Los manifiestos canónicos de cada aplicación están en `gitops/applications/apps/<app>/base/`, con sus
