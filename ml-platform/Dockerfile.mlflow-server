@@ -16,6 +16,7 @@ RUN pip install \
         "alembic==1.18.4" \
         "psycopg2-binary==2.9.11" \
         "boto3==1.43.9" \
+    && python -m pip uninstall -y pip \
     && useradd --uid 1000 --gid 0 --home-dir /tmp --no-create-home --shell /usr/sbin/nologin mlflow \
     && mlflow --version \
     && python -c "import mlflow.store.tracking.sqlalchemy_store, mlflow.server, psycopg2, boto3"

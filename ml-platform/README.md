@@ -106,6 +106,10 @@ with IRSA. Implementation: `src/pipelines/steps.py` and `src/pipelines/serving.p
 
 ## Container images
 
+All three images install dependencies during the build and remove pip from the final
+runtime, including its bundled libraries. Rebuild the image to change a dependency.
+The builder and test stages retain their packaging tools.
+
 | File | Image | Notes |
 |------|-------|-------|
 | `Dockerfile` | `mlops-platform` | Stages `builder` (core deps from `poetry.lock`), `test` (all extras + pytest, including Feast definitions and temporary test data), `runtime` (non-root UID 8737, read-only root filesystem compatible) |

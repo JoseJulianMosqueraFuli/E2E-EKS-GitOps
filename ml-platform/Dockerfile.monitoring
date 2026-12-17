@@ -23,6 +23,8 @@ RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /data/reports /data/reference /app/config \
     && chown -R 8737:0 /data /app
 COPY --from=builder /opt/venv /opt/venv
+RUN python -m pip uninstall -y pip \
+    && /opt/venv/bin/python -m pip uninstall -y pip
 COPY src /app/src
 ENV PATH=/opt/venv/bin:$PATH \
     PYTHONPATH=/app \

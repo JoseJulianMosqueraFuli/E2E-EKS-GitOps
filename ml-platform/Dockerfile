@@ -44,6 +44,8 @@ RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-reco
 RUN useradd --uid 8737 --gid 0 --home-dir /tmp --no-create-home --shell /usr/sbin/nologin mlops
 
 COPY --from=builder /opt/venv /opt/venv
+RUN python -m pip uninstall -y pip \
+    && /opt/venv/bin/python -m pip uninstall -y pip
 COPY src /app/src
 
 ENV PATH=/opt/venv/bin:$PATH \
