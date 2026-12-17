@@ -37,7 +37,7 @@ def api(monkeypatch: pytest.MonkeyPatch) -> Mock:
     monkeypatch.delenv("GH_TOKEN", raising=False)
     factory = Mock()
     monkeypatch.setattr(collect, "HTTPSConnection", factory)
-    connection = factory.return_value
+    connection: Mock = factory.return_value
     connection.getresponse.return_value.status = 200
     return connection
 
@@ -123,6 +123,7 @@ def test_cluster_uses_only_named_reads_and_keeps_model_and_git_separate(kubectl:
     assert evidence == {
         "inference_service": {"ready": "True", "model_version": "3"},
         "application": {"sync": "Synced", "health": "Healthy", "revision": MERGE},
+        "sources": {"kserve": "consultada", "argocd": "consultada"},
         "unavailable": [],
     }
 
@@ -138,7 +139,37 @@ def test_cluster_redacts_errors_and_invalid_annotations(kubectl: Mock) -> None:
     ]
     evidence = collect.cluster_evidence("kind-demo")
     assert evidence["inference_service"] == {"ready": "True", "model_version": None}
+    assert evidence["sources"] == {"kserve": "consultada", "argocd": "error_kubectl"}
     assert evidence["unavailable"] == ["inference_service", "application"]
+    assert "private" not in json.dumps(evidence)
+
+
+@pytest.mark.parametrize(
+    ("failure", "reason"),
+    [
+        (FileNotFoundError("private"), "kubectl_ausente"),
+        (subprocess.TimeoutExpired("private", 15), "tiempo_agotado"),
+        (
+            subprocess.CalledProcessError(
+                1, "kubectl", stderr=b"Error from server (Forbidden): private"
+            ),
+            "acceso_denegado",
+        ),
+        (
+            subprocess.CalledProcessError(
+                1, "kubectl", stderr=b"Error from server (NotFound): private"
+            ),
+            "recurso_no_encontrado",
+        ),
+    ],
+)
+def test_distinguishes_kubectl_errors_from_argo_status(
+    kubectl: Mock, failure: Exception, reason: str
+) -> None:
+    kubectl.side_effect = [failure, Mock(stdout=json.dumps(APP).encode())]
+    evidence = collect.cluster_evidence("kind-demo")
+    assert evidence["sources"] == {"kserve": reason, "argocd": "consultada"}
+    assert evidence["application"]["health"] == "Healthy"
     assert "private" not in json.dumps(evidence)
 
 
@@ -164,6 +195,7 @@ def test_in_cluster_only_reads_the_named_service_with_mounted_credentials(
     api.getresponse.return_value.read.return_value = json.dumps(SERVICE).encode()
     evidence = collect.cluster_evidence("in-cluster")
     service_account.assert_called_once_with(cafile=str(tmp_path / "ca.crt"))
+    assert isinstance(collect.HTTPSConnection, Mock)
     collect.HTTPSConnection.assert_called_once_with(
         "kubernetes.default.svc", timeout=10, context=service_account.return_value
     )
@@ -177,24 +209,46 @@ def test_in_cluster_only_reads_the_named_service_with_mounted_credentials(
     assert evidence == {
         "inference_service": {"ready": "True", "model_version": "3"},
         "application": {"sync": None, "health": None, "revision": None},
-        "unavailable": ["application"],
+        "sources": {"kserve": "consultada", "argocd": "no_consultada"},
+        "unavailable": [],
     }
 
 
-@pytest.mark.parametrize("status", [302, 401, 403, 404, 503])
+@pytest.mark.parametrize(
+    ("status", "reason"),
+    [
+        (302, "error_http"),
+        (401, "autenticacion_rechazada"),
+        (403, "acceso_denegado"),
+        (404, "recurso_no_encontrado"),
+        (503, "error_http"),
+    ],
+)
 def test_in_cluster_never_follows_redirects_or_exposes_error_responses(
-    service_account: Mock, api: Mock, kubectl: Mock, status: int
+    service_account: Mock, api: Mock, kubectl: Mock, status: int, reason: str
 ) -> None:
     api.getresponse.return_value.status = status
     evidence = collect.cluster_evidence("in-cluster")
-    assert evidence["unavailable"] == ["inference_service", "application"]
+    assert evidence["unavailable"] == ["inference_service"]
+    assert evidence["sources"] == {"kserve": reason, "argocd": "no_consultada"}
     assert evidence["inference_service"] == {"ready": None, "model_version": None}
     assert api.request.call_count == 1
     api.getresponse.return_value.read.assert_not_called()
     kubectl.assert_not_called()
 
 
-@pytest.mark.parametrize("failure", ["token", "ca", "timeout", "malformed"])
+@pytest.mark.parametrize(
+    ("failure", "reason"),
+    [
+        ("token", "credenciales_ausentes"),
+        ("ca", "error_tls"),
+        ("timeout", "tiempo_agotado"),
+        ("connection", "error_conexion"),
+        ("malformed", "respuesta_invalida"),
+        ("missing_predictor", "respuesta_invalida"),
+        ("oversized", "respuesta_invalida"),
+    ],
+)
 def test_in_cluster_errors_never_expose_the_token_or_fall_back_to_kubectl(
     tmp_path: Path,
     service_account: Mock,
@@ -202,6 +256,7 @@ def test_in_cluster_errors_never_expose_the_token_or_fall_back_to_kubectl(
     kubectl: Mock,
     capsys: pytest.CaptureFixture[str],
     failure: str,
+    reason: str,
 ) -> None:
     if failure == "token":
         (tmp_path / "token").write_text("", encoding="ascii")
@@ -209,10 +264,19 @@ def test_in_cluster_errors_never_expose_the_token_or_fall_back_to_kubectl(
         service_account.side_effect = OSError("offline-test-only")
     elif failure == "timeout":
         api.request.side_effect = TimeoutError("offline-test-only")
+    elif failure == "connection":
+        api.request.side_effect = OSError("offline-test-only")
+    elif failure == "missing_predictor":
+        api.getresponse.return_value.read.return_value = json.dumps(APP).encode()
+    elif failure == "oversized":
+        api.getresponse.return_value.read.return_value = (
+            json.dumps(SERVICE).encode() + b" " * 2_000_000
+        )
     else:
         api.getresponse.return_value.read.return_value = b"offline-test-only"
     evidence = collect.cluster_evidence("in-cluster")
-    assert evidence["unavailable"] == ["inference_service", "application"]
+    assert evidence["unavailable"] == ["inference_service"]
+    assert evidence["sources"] == {"kserve": reason, "argocd": "no_consultada"}
     captured = capsys.readouterr()
     assert "offline-test-only" not in json.dumps(evidence) + captured.out + captured.err
     if failure in ("token", "ca"):

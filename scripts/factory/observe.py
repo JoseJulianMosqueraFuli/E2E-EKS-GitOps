@@ -3,12 +3,25 @@ import json
 import os
 import re
 from collections import Counter
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 from scripts.factory import agent, collect
 
 LATEST = Path(__file__).resolve().parents[2] / "ml-platform/.cache/products/pump-leak/latest.json"
+SOURCE_ERRORS = {
+    "credenciales_ausentes": "faltan credenciales válidas de la cuenta de servicio",
+    "autenticacion_rechazada": "la API rechazó las credenciales",
+    "acceso_denegado": "la API denegó el permiso de lectura",
+    "recurso_no_encontrado": "la API no encontró el recurso solicitado",
+    "tiempo_agotado": "se agotó el tiempo de espera",
+    "error_tls": "falló la configuración o verificación de TLS",
+    "error_conexion": "falló la conexión con la API",
+    "error_http": "la API devolvió un error HTTP",
+    "kubectl_ausente": "no se encontró kubectl",
+    "error_kubectl": "falló la consulta mediante kubectl",
+    "respuesta_invalida": "la respuesta de la API no es válida",
+}
 MESSAGES = {
     "sin_lectura": (
         "Solicitar una lectura con fecha, activo y versión del modelo.",
@@ -48,17 +61,19 @@ def _load(path: Path) -> dict:
 
 def _inspection(reading: dict, facts: list[str], refs: dict) -> str:
     signal, demo = reading["signal"], reading["demo"]
+    observed = datetime.fromisoformat(reading["observed_at"])
     if (
         type(signal) is not int
         or signal not in (0, 1)
         or type(demo) is not bool
         or not re.fullmatch(r"[a-zA-Z0-9_.-]{1,64}", reading["asset"])
-        or datetime.fromisoformat(reading["observed_at"]).tzinfo is None
+        or observed.tzinfo is None
+        or observed > datetime.now(UTC)
     ):
         raise ValueError("Lectura inválida")
     refs["activo"] = reading["asset"]
     refs["fecha_lectura"] = reading["observed_at"]
-    source = "Simulación sobre un ciclo histórico" if demo else "Inspección local"
+    source = "Simulación sobre un ciclo histórico" if demo else "Inspección registrada"
     result = "con indicios" if signal else "sin indicios"
     facts.append(f"{source} con pump-leak v{reading['version']}, {result} de fuga interna.")
     if demo:
@@ -89,26 +104,42 @@ def _training(latest: dict, facts: list[str], refs: dict, missing: list[str]) ->
     )
 
 
-def report(reading: dict | None, github: dict | None, cluster: dict | None) -> dict:
+def report(
+    reading: dict | None,
+    github: dict | None,
+    cluster: dict | None,
+    *,
+    latest_path: Path | None = None,
+    in_cluster: bool = False,
+) -> dict:
     facts: list[str] = []
     refs: dict = {}
     missing, differences, versions = [], [], {}
     risk = "sin_lectura"
+    service_state = "desconocido"
+    sources = dict.fromkeys(
+        ("lectura", "mlflow_local", "github", "kserve", "argocd"), "no_consultada"
+    )
     if reading:
         risk = _inspection(reading, facts, refs)
         versions["lectura"] = reading["version"]
+        sources["lectura"] = "consultada"
     if risk in ("simulacion", "sin_lectura"):
         missing.append("Falta una lectura de inspección del activo fuera de una simulación.")
     else:
         missing.append("Falta confirmar la vigencia de la lectura y la evaluación técnica.")
-    if LATEST.exists():
-        latest = _load(LATEST)
+    summary = LATEST if latest_path is None else latest_path
+    if not in_cluster and summary.exists():
+        latest = _load(summary)
         _training(latest, facts, refs, missing)
         versions["MLflow local"] = latest["version"]
-    else:
+        sources["mlflow_local"] = "consultada"
+    elif not in_cluster:
+        sources["mlflow_local"] = "archivo_ausente"
         missing.append("Falta el resumen local de MLflow para pump-leak.")
 
     if github:
+        sources["github"] = "datos_incompletos" if github["unavailable"] else "consultada"
         issue, pr = github["issue"], github["pr"]
         refs.update(repo=github["repo"], issue=issue["number"], pr=pr["number"])
         refs.update(head_sha=pr["head_sha"], merge_commit_sha=pr["merge_commit_sha"])
@@ -131,23 +162,44 @@ def report(reading: dict | None, github: dict | None, cluster: dict | None) -> d
 
     if cluster:
         service, app = cluster["inference_service"], cluster["application"]
-        refs["revision_argocd"] = app["revision"]
-        if service["model_version"]:
-            versions["KServe"] = service["model_version"]
-        facts.append(
-            f"KServe muestra Ready={service['ready'] or 'desconocido'} y versión anotada "
-            f"{service['model_version'] or 'desconocida'}. Argo CD informa "
-            f"{app['sync'] or 'sin sincronización conocida'} y "
-            f"{app['health'] or 'salud desconocida'}."
-        )
-        for item in cluster["unavailable"]:
-            missing.append(f"Datos incompletos de Kubernetes para {item}.")
+        sources.update(cluster["sources"])
+        if sources["kserve"] == "consultada":
+            service_state = {"True": "listo", "False": "no_listo"}.get(
+                service["ready"], "desconocido"
+            )
+            if service["model_version"]:
+                versions["KServe"] = service["model_version"]
+            facts.append(
+                f"KServe muestra Ready={service['ready'] or 'desconocido'} y versión anotada "
+                f"{service['model_version'] or 'desconocida'}."
+            )
+            if "inference_service" in cluster["unavailable"]:
+                missing.append("Falta la condición Ready o la versión anotada de KServe.")
+        else:
+            missing.append(
+                f"No se pudo consultar KServe porque {SOURCE_ERRORS[sources['kserve']]}."
+            )
+        if sources["argocd"] == "consultada":
+            refs["revision_argocd"] = app["revision"]
+            facts.append(
+                f"Argo CD informa {app['sync'] or 'sin sincronización conocida'} y "
+                f"{app['health'] or 'salud desconocida'}."
+            )
+            if "application" in cluster["unavailable"]:
+                missing.append("Datos incompletos de Kubernetes para la aplicación de Argo CD.")
+        elif sources["argocd"] != "no_consultada":
+            missing.append(
+                f"No se pudo consultar Argo CD porque {SOURCE_ERRORS[sources['argocd']]}."
+            )
         missing.append("Falta verificar la versión servida en una respuesta real del endpoint.")
     else:
         missing.append("KServe y Argo CD no se consultaron.")
 
-    if len(set(versions.values())) > 1:
-        differences.append("Difieren las versiones de modelo en " + ", ".join(versions) + ".")
+    if len(versions) > 1:
+        missing.append(
+            "Falta confirmar el registro de origen de cada versión. Los números de versión "
+            "por sí solos no identifican un mismo artefacto entre registros."
+        )
     training, deployed = refs.get("git_commit"), refs.get("revision_argocd")
     head, merged = refs.get("head_sha"), refs.get("merge_commit_sha")
     if training and head and training not in (head, merged):
@@ -159,10 +211,18 @@ def report(reading: dict | None, github: dict | None, cluster: dict | None) -> d
         differences.append("Difieren el SHA de entrenamiento y la revisión de Argo CD.")
 
     next_step, draft = MESSAGES[risk]
+    if sources["kserve"] in SOURCE_ERRORS:
+        next_step = (
+            f"Revisar el acceso a KServe porque {SOURCE_ERRORS[sources['kserve']]}. " + next_step
+        )
+    elif cluster and service_state != "listo":
+        next_step = "Revisar la condición Ready del servicio de predicción. " + next_step
     if differences:
         next_step += " Revisar también la trazabilidad de las versiones indicadas."
     return {
         "estado_riesgo": risk,
+        "estado_servicio": service_state,
+        "fuentes": sources,
         "hechos": facts,
         "faltantes": missing,
         "divergencias": differences,
@@ -193,20 +253,28 @@ def main(argv: list[str] | None = None) -> int:
         reading = _load(args.reading) if args.reading else None
         github = collect.github_evidence(*github_args) if args.repo is not None else None
         cluster = collect.cluster_evidence(args.context) if args.context is not None else None
-        result = report(reading, github, cluster)
+        result = report(reading, github, cluster, in_cluster=args.context == "in-cluster")
     except (ValueError, TypeError, KeyError, OSError, RecursionError):
         parser.error("Revisa el formato de los archivos y los parámetros de consulta.")
     if args.ask is not None:
         question = args.ask
         if reading:
             question = re.sub(re.escape(reading["asset"]), "el activo", question, flags=re.I)
-        fields = ("estado_riesgo", "hechos", "faltantes", "divergencias")
+        fields = (
+            "estado_riesgo",
+            "estado_servicio",
+            "fuentes",
+            "hechos",
+            "faltantes",
+            "divergencias",
+        )
         try:
             result["explicacion"] = agent.explain(question, {k: result[k] for k in fields})
         except agent.AgentError:
             result["error"] = "No se pudo generar la explicación. Se conserva el informe local."
     print(json.dumps(result, indent=2, ensure_ascii=False))
-    return int("error" in result)
+    query_failed = args.context == "in-cluster" and result["fuentes"]["kserve"] != "consultada"
+    return int(query_failed or "error" in result)
 
 
 if __name__ == "__main__":

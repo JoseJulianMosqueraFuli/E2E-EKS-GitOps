@@ -126,53 +126,97 @@ def github_evidence(repo: str, issue: int, pr: int) -> dict:
     }
 
 
-def _resource(context: str, resource: str, name: str, namespace: str) -> dict:
+def _resource(context: str, resource: str, name: str, namespace: str) -> tuple[dict, str]:
     try:
         result = subprocess.run(
             ["kubectl", "--context", context, "get", resource, name, "-n", namespace, "-o", "json"],
             check=True,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
             timeout=15,
         )
-        data = json.loads(result.stdout)
-    except (OSError, subprocess.SubprocessError, ValueError, RecursionError):
-        return {}
-    return data if isinstance(data, dict) else {}
+    except FileNotFoundError:
+        return {}, "kubectl_ausente"
+    except subprocess.TimeoutExpired:
+        return {}, "tiempo_agotado"
+    except subprocess.CalledProcessError as exc:
+        message = (
+            exc.stderr.decode(errors="replace") if isinstance(exc.stderr, bytes) else exc.stderr
+        )
+        for reason, code in (
+            ("Forbidden", "acceso_denegado"),
+            ("Unauthorized", "autenticacion_rechazada"),
+            ("NotFound", "recurso_no_encontrado"),
+        ):
+            if message and message.startswith(f"Error from server ({reason})"):
+                return {}, code
+        return {}, "error_kubectl"
+    except (OSError, subprocess.SubprocessError):
+        return {}, "error_kubectl"
+    return _resource_json(result.stdout)
 
 
-def _in_cluster_service() -> dict:
+def _resource_json(raw: bytes) -> tuple[dict, str]:
+    if len(raw) > 2_000_000:
+        return {}, "respuesta_invalida"
+    try:
+        data = json.loads(raw)
+    except (ValueError, RecursionError):
+        return {}, "respuesta_invalida"
+    if not isinstance(data, dict) or not isinstance(data.get("spec"), dict):
+        return {}, "respuesta_invalida"
+    return data, "consultada"
+
+
+def _in_cluster_service() -> tuple[dict, str]:
     path = "/apis/serving.kserve.io/v1beta1/namespaces/models/inferenceservices/pump-leak"
     try:
         token = (SERVICE_ACCOUNT / "token").read_text(encoding="ascii").strip()
-        if not token or not token.isprintable() or " " in token:
-            return {}
+    except (OSError, ValueError):
+        return {}, "credenciales_ausentes"
+    if not token or not token.isprintable() or " " in token:
+        return {}, "credenciales_ausentes"
+    try:
         tls = ssl.create_default_context(cafile=str(SERVICE_ACCOUNT / "ca.crt"))
+    except (OSError, ValueError):
+        return {}, "error_tls"
+    try:
         headers = {"Accept": "application/json", "Authorization": f"Bearer {token}"}
         with closing(HTTPSConnection("kubernetes.default.svc", timeout=10, context=tls)) as conn:
             conn.request("GET", path, headers=headers)
             response = conn.getresponse()
             if response.status != 200:
-                return {}
-            raw = response.read(2_000_001)
-            if len(raw) > 2_000_000:
-                return {}
-            data = json.loads(raw)
-    except (OSError, HTTPException, ValueError, RecursionError):
-        return {}
-    return data if isinstance(data, dict) else {}
+                return {}, {
+                    401: "autenticacion_rechazada",
+                    403: "acceso_denegado",
+                    404: "recurso_no_encontrado",
+                }.get(response.status, "error_http")
+            return _resource_json(response.read(2_000_001))
+    except TimeoutError:
+        return {}, "tiempo_agotado"
+    except ssl.SSLError:
+        return {}, "error_tls"
+    except (OSError, HTTPException, ValueError):
+        return {}, "error_conexion"
 
 
 def cluster_evidence(context: str) -> dict:
     if not isinstance(context, str) or not re.fullmatch(r"[\w][\w.:/@+-]{0,511}", context):
         raise ValueError("An explicit Kubernetes context is required")
     if context == "in-cluster":
-        service = _in_cluster_service()
-        app = {}
+        service, service_source = _in_cluster_service()
+        app: dict = {}
+        app_source = "no_consultada"
     else:
-        service = _resource(context, "inferenceservices.serving.kserve.io", "pump-leak", "models")
-        app = _resource(context, "applications.argoproj.io", "model-serving-dev", "argocd")
+        service, service_source = _resource(
+            context, "inferenceservices.serving.kserve.io", "pump-leak", "models"
+        )
+        app, app_source = _resource(
+            context, "applications.argoproj.io", "model-serving-dev", "argocd"
+        )
+    if service and not isinstance(_get(service, "spec", "predictor"), dict):
+        service, service_source = {}, "respuesta_invalida"
     conditions = _get(service, "status", "conditions")
     ready = None
     if isinstance(conditions, list):
@@ -200,10 +244,11 @@ def cluster_evidence(context: str) -> dict:
     unavailable = []
     if None in inference_service.values():
         unavailable.append("inference_service")
-    if None in application.values():
+    if app_source != "no_consultada" and None in application.values():
         unavailable.append("application")
     return {
         "inference_service": inference_service,
         "application": application,
+        "sources": {"kserve": service_source, "argocd": app_source},
         "unavailable": unavailable,
     }

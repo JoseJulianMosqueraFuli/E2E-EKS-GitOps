@@ -59,6 +59,7 @@ def sources(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Mock:
     mock.cluster.return_value = {
         "inference_service": {"ready": "True", "model_version": "3"},
         "application": {"sync": "Synced", "health": "Healthy", "revision": LATEST["git_commit"]},
+        "sources": {"kserve": "consultada", "argocd": "consultada"},
         "unavailable": [],
     }
     mock.explain.return_value = {"hechos": "Resumen para revisión."}
@@ -77,11 +78,30 @@ def test_default_is_offline_and_examples_are_not_incidents(
     assert observe.main([]) == 0
     result = json.loads(capsys.readouterr().out)
     assert result["estado_riesgo"] == "sin_lectura"
+    assert result["estado_servicio"] == "desconocido"
+    assert result["fuentes"] == {
+        "lectura": "no_consultada",
+        "mlflow_local": "consultada",
+        "github": "no_consultada",
+        "kserve": "no_consultada",
+        "argocd": "no_consultada",
+    }
     assert result["requiere_revision_humana"] is True
     assert "0.9600" in result["hechos"][0]
     assert result["referencias_locales"]["run_id"] == LATEST["run_id"]
     assert result["faltantes"]
     assert not sources.mock_calls
+
+
+def test_explicit_summary_never_falls_back_to_another_registry(tmp_path: Path) -> None:
+    summary = tmp_path / "isolated.json"
+    result = observe.report(None, None, None, latest_path=summary)
+    assert result["fuentes"]["mlflow_local"] == "archivo_ausente"
+    assert "run_id" not in result["referencias_locales"]
+    summary.write_text(json.dumps({**LATEST, "version": "7", "run_id": "e" * 32}))
+    result = observe.report(None, None, None, latest_path=summary)
+    assert result["referencias_locales"]["run_id"] == "e" * 32
+    assert result["referencias_locales"]["versiones"] == {"MLflow local": "7"}
 
 
 @pytest.mark.parametrize(
@@ -119,15 +139,17 @@ def test_only_minimized_evidence_reaches_explain(
     sources.cluster.assert_called_once_with("kind-dev")
     result = json.loads(capsys.readouterr().out)
     assert result["divergencias"] == []
+    assert result["estado_servicio"] == "listo"
+    assert any("registro de origen" in item for item in result["faltantes"])
     assert result["explicacion"] == sources.explain.return_value
     payload = json.dumps(sources.explain.call_args.args)
     assert "failure" in payload and "KServe" in payload and "MLflow" in payload
     omitted = ["PUMP-01", "private", "2020-", "org/platform", "kind-dev", "1234", "predictions"]
-    omitted.extend([LATEST["git_commit"], LATEST["dataset_sha256"], LATEST["run_id"]])
+    omitted.extend(str(LATEST[k]) for k in ("git_commit", "dataset_sha256", "run_id"))
     assert all(item not in payload for item in omitted)
 
 
-def test_reports_version_and_revision_differences_even_without_inference(
+def test_compares_git_revisions_but_keeps_independent_model_registries_separate(
     sources: Mock, capsys: pytest.CaptureFixture[str]
 ) -> None:
     cluster = sources.cluster.return_value
@@ -136,7 +158,8 @@ def test_reports_version_and_revision_differences_even_without_inference(
     assert observe.main(REMOTE) == 0
     result = json.loads(capsys.readouterr().out)
     assert result["estado_riesgo"] == "sin_lectura"
-    assert len(result["divergencias"]) == 3
+    assert len(result["divergencias"]) == 2
+    assert all("SHA" in item for item in result["divergencias"])
     assert result["referencias_locales"]["versiones"] == {"MLflow local": "3", "KServe": "2"}
     sources.explain.assert_not_called()
 
@@ -166,9 +189,79 @@ def test_inspection_survives_missing_local_summary_and_partial_evidence(
     result = json.loads(capsys.readouterr().out)
     assert result["estado_riesgo"] == "indicios_para_revision"
     assert result["referencias_locales"]["versiones"] == {"lectura": "2", "KServe": "3"}
-    assert len(result["divergencias"]) == 1
+    assert result["divergencias"] == []
+    assert result["fuentes"]["github"] == "datos_incompletos"
+    assert any("registro de origen" in item for item in result["faltantes"])
     assert any("MLflow" in item for item in result["faltantes"])
     assert any("runs" in item for item in result["faltantes"])
+
+
+@pytest.mark.parametrize(
+    ("ready", "state"),
+    [("True", "listo"), ("False", "no_listo"), ("Unknown", "desconocido"), (None, "desconocido")],
+)
+def test_job_reports_readiness_without_assessing_the_machine(
+    capsys: pytest.CaptureFixture[str], sources: Mock, ready: str | None, state: str
+) -> None:
+    observe.LATEST.write_text("invalid local summary")
+    cluster = sources.cluster.return_value
+    cluster["sources"]["argocd"] = "no_consultada"
+    cluster["inference_service"] = {"ready": ready, "model_version": None}
+    cluster["unavailable"] = ["inference_service"]
+    assert observe.main(["--context", "in-cluster"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["estado_servicio"] == state
+    assert result["estado_riesgo"] == "sin_lectura"
+    assert result["fuentes"]["mlflow_local"] == "no_consultada"
+    assert result["fuentes"]["argocd"] == "no_consultada"
+    assert result["requiere_revision_humana"] is True
+    assert "Argo CD" not in json.dumps(result)
+    assert result["referencias_locales"]["versiones"] == {}
+    if state != "listo":
+        assert "Ready" in result["siguiente_paso"]
+
+
+@pytest.mark.parametrize(
+    ("reason", "message"),
+    [
+        ("credenciales_ausentes", "faltan credenciales"),
+        ("autenticacion_rechazada", "rechazó las credenciales"),
+        ("acceso_denegado", "denegó el permiso"),
+        ("recurso_no_encontrado", "no encontró el recurso"),
+        ("tiempo_agotado", "tiempo de espera"),
+        ("respuesta_invalida", "no es válida"),
+    ],
+)
+def test_job_exits_with_a_readable_failure_report(
+    capsys: pytest.CaptureFixture[str], sources: Mock, reason: str, message: str
+) -> None:
+    sources.cluster.return_value["sources"] = {"kserve": reason, "argocd": "no_consultada"}
+    assert observe.main(["--context", "in-cluster"]) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert result["estado_servicio"] == "desconocido"
+    assert result["estado_riesgo"] == "sin_lectura"
+    assert result["fuentes"]["kserve"] == reason
+    assert result["hechos"] == []
+    assert message in result["siguiente_paso"]
+    assert "fuga" not in result["borrador_cliente"]
+    sources.explain.assert_not_called()
+
+
+def test_cluster_access_failure_does_not_erase_a_recorded_signal(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], sources: Mock
+) -> None:
+    sources.cluster.return_value["sources"] = {
+        "kserve": "acceso_denegado",
+        "argocd": "tiempo_agotado",
+    }
+    assert observe.main([*_reading(tmp_path), "--context", "kind-dev"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["estado_servicio"] == "desconocido"
+    assert result["estado_riesgo"] == "indicios_para_revision"
+    assert "KServe" not in result["referencias_locales"]["versiones"]
+    assert "revision_argocd" not in result["referencias_locales"]
+    assert any("Argo CD" in item and "tiempo de espera" in item for item in result["faltantes"])
+    assert "no confirma" in result["borrador_cliente"]
 
 
 def test_invalid_local_metrics_fail_before_explanation(sources: Mock) -> None:
@@ -186,6 +279,7 @@ def test_invalid_local_metrics_fail_before_explanation(sources: Mock) -> None:
         {"signal": 2},
         {"model": "churn"},
         {"observed_at": "2026-01-01"},
+        {"observed_at": "9999-12-31T00:00:00+00:00"},
     ],
 )
 def test_invalid_reading_never_reaches_agent(tmp_path: Path, sources: Mock, invalid: dict) -> None:

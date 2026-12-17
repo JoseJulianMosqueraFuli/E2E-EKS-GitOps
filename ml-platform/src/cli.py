@@ -178,16 +178,21 @@ def step():
     """Single pipeline steps, one per container (used by Argo Workflows)."""
 
 
-@step.command("run-product", help="Train, evaluate and register a product in local MLflow.")
+@step.command("run-product", help="Train, evaluate and register a product in MLflow.")
 @click.option("--spec", required=True, type=click.Path(exists=True, dir_okay=False, path_type=Path))
 @click.option("--work-dir", required=True, type=click.Path(file_okay=False, path_type=Path))
-def step_run_product_cmd(spec: Path, work_dir: Path) -> None:
+@click.option(
+    "--tracking-uri",
+    help="Use this MLflow HTTP(S) server for tracking and registry. Requires GIT_COMMIT. "
+    "Defaults to isolated local SQLite.",
+)
+def step_run_product_cmd(spec: Path, work_dir: Path, tracking_uri: str | None) -> None:
     import yaml
 
     from src.pipelines.product import run_product
 
     try:
-        result = run_product(spec, work_dir)
+        result = run_product(spec, work_dir, tracking_uri=tracking_uri)
     except (ValueError, yaml.YAMLError) as error:
         raise click.ClickException(str(error)) from error
     click.echo(json.dumps(result))

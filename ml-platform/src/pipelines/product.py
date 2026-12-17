@@ -1,7 +1,9 @@
 import json
 import os
+import re
 from pathlib import Path
 from typing import Literal, Self
+from urllib.parse import urlsplit
 
 import mlflow
 import pandas as pd
@@ -84,18 +86,38 @@ def _baseline(product: Product, train_uri: str, test_uri: str) -> float:
     return metrics[product.evaluation.metric]
 
 
-def run_product(spec: Path, work_dir: Path) -> dict:
-    directory = spec.resolve().parent
+def _server_uri(uri: str, commit: str) -> str:
+    endpoint = urlsplit(uri)
+    if (
+        re.search(r"[\s\\?#]", uri)
+        or endpoint.scheme not in ("http", "https")
+        or not endpoint.hostname
+        or endpoint.port == 0
+        or endpoint.username is not None
+        or endpoint.path not in ("", "/")
+    ):
+        raise ValueError("Expected an HTTP(S) MLflow server URL without credentials")
+    if not re.fullmatch(r"[a-f0-9]{40}", commit) or commit == "0" * 40:
+        raise ValueError("Remote registration requires a full Git SHA in GIT_COMMIT")
+    return uri.rstrip("/")
+
+
+def run_product(spec: Path, work_dir: Path, *, tracking_uri: str | None = None) -> dict:
+    directory = spec.parent.resolve()
+    spec = _local_file(directory, spec.name)
     product = Product.model_validate(yaml.safe_load(spec.read_text(encoding="utf-8")))
     if product.name != directory.name:
         raise ValueError("Product name must match its directory")
-    source = _local_file(directory, product.dataset)
-    requests = _requests(_local_file(directory, product.sample_requests), product.features)
+    source = _local_file(spec.parent, product.dataset)
+    requests = _requests(_local_file(spec.parent, product.sample_requests), product.features)
+    commit = os.environ.get("GIT_COMMIT", "unknown")
     root = work_dir.resolve()
+    uri = (
+        _server_uri(tracking_uri, commit)
+        if tracking_uri is not None
+        else f"sqlite:///{root / 'mlflow.db'}"
+    )
     root.mkdir(parents=True, exist_ok=True)
-    uri = f"sqlite:///{root / 'mlflow.db'}"
-    mlflow.set_tracking_uri(uri)
-    mlflow.set_registry_uri(uri)
     data = validation.validate_data(
         str(source), str(root / product.name), product.target, "production", product.features
     )
@@ -107,10 +129,34 @@ def run_product(spec: Path, work_dir: Path) -> dict:
         chronological=product.split == "chronological",
     )
     experiment = f"product-{product.name}"
-    if mlflow.get_experiment_by_name(experiment) is None:
-        mlflow.create_experiment(
-            experiment, artifact_location=(root / "artifacts" / product.name).as_uri()
-        )
+    previous_tracking = mlflow.get_tracking_uri()
+    previous_registry = mlflow.get_registry_uri()
+    try:
+        mlflow.set_tracking_uri(uri)
+        mlflow.set_registry_uri(uri)
+        if tracking_uri is None and mlflow.get_experiment_by_name(experiment) is None:
+            mlflow.create_experiment(
+                experiment, artifact_location=(root / "artifacts" / product.name).as_uri()
+            )
+        result = _train_product(product, experiment, train_uri, test_uri, requests, data["sha256"])
+    finally:
+        mlflow.set_tracking_uri(previous_tracking)
+        mlflow.set_registry_uri(previous_registry)
+    result["git_commit"] = commit
+    summary = root / product.name / f"{result['run_id']}.tmp"
+    summary.write_text(json.dumps(result, allow_nan=False), encoding="utf-8")
+    summary.replace(summary.with_name("latest.json"))
+    return result
+
+
+def _train_product(
+    product: Product,
+    experiment: str,
+    train_uri: str,
+    test_uri: str,
+    requests: pd.DataFrame,
+    dataset_sha256: str,
+) -> dict:
     model_uri, run_id = steps.train(
         train_uri,
         product.name,
@@ -122,7 +168,7 @@ def run_product(spec: Path, work_dir: Path) -> dict:
     )
     with mlflow.start_run(run_id=run_id):
         mlflow.log_dict(product.model_dump(), "product.json")
-        mlflow.log_params({"dataset_sha256": data["sha256"], "target": product.target})
+        mlflow.log_params({"dataset_sha256": dataset_sha256, "target": product.target})
     report = steps.evaluate(
         model_uri,
         test_uri,
@@ -142,13 +188,12 @@ def run_product(spec: Path, work_dir: Path) -> dict:
         raise ValueError("The model must return one prediction per sample request")
     version = steps.register(model_uri, product.name)
     steps.check_alias(product.name, version)
-    result = {
+    return {
         "model": product.name,
         "version": version,
         "alias": "champion",
         "run_id": run_id,
-        "git_commit": os.environ.get("GIT_COMMIT", "unknown"),
-        "dataset_sha256": data["sha256"],
+        "dataset_sha256": dataset_sha256,
         "metric": report["primary_metric"],
         "score": report["metrics"][report["primary_metric"]],
         "baseline": report["baseline_score"],
@@ -156,7 +201,3 @@ def run_product(spec: Path, work_dir: Path) -> dict:
         "positive_precision": report["metrics"].get("positive_precision"),
         "predictions": predictions.tolist(),
     }
-    summary = root / product.name / f"{run_id}.tmp"
-    summary.write_text(json.dumps(result, allow_nan=False), encoding="utf-8")
-    summary.replace(summary.with_name("latest.json"))
-    return result

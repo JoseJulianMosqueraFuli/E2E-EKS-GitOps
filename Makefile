@@ -27,7 +27,7 @@ help: ## Show this help message
 	@echo ''
 	@echo 'MLOps Targets:'
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z_-]+:.*?## / {printf "  %-20s %s\n", $$1, $$2}' $(MAKEFILE_LIST) | grep -E "mlops-"
-	@echo "  run-model, serve-model, test-products, inspect-demo, observe  Local model and evidence"
+	@echo "  demo-factory, run-model, serve-model, test-products, inspect-demo, observe  Local model and evidence"
 	@echo ''
 	@echo 'CI/CD Targets:'
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z_-]+:.*?## / {printf "  %-20s %s\n", $$1, $$2}' $(MAKEFILE_LIST) | grep -E "(setup-|validate-)"
@@ -67,7 +67,11 @@ test-unit: ## Run unit tests only (faster)
 	@echo "Running unit tests..."
 	cd ml-platform && MPLBACKEND=Agg $(ML_PYTHON) -m pytest tests/ -v
 
-.PHONY: run-model serve-model test-products observe inspect-demo
+.PHONY: demo-factory run-model serve-model test-products observe inspect-demo
+demo-factory:
+	@cd ml-platform && PYTHONPATH=.. GIT_COMMIT=$$(git rev-parse HEAD) MLFLOW_ENABLE_TELEMETRY=false \
+		$(ML_PYTHON) -m scripts.factory.demo
+
 run-model:
 	@cd ml-platform && GIT_COMMIT=$$(git rev-parse HEAD) $(ML_PYTHON) -m src.cli step run-product \
 		--spec "../products/$$NAME/model.yaml" --work-dir .cache/products
