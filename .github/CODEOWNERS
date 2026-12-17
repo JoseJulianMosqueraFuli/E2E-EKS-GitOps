@@ -1,0 +1,17 @@
+/.github/CODEOWNERS @JoseJulianMosqueraFuli
+/.github/ISSUE_TEMPLATE/ @JoseJulianMosqueraFuli
+/.github/workflows/ @JoseJulianMosqueraFuli
+/.agents/ @JoseJulianMosqueraFuli
+/AGENTS.md @JoseJulianMosqueraFuli
+/CLAUDE.md @JoseJulianMosqueraFuli
+/Makefile @JoseJulianMosqueraFuli
+/.trivyignore.yaml @JoseJulianMosqueraFuli
+/.secrets.baseline @JoseJulianMosqueraFuli
+/.pre-commit-config.yaml @JoseJulianMosqueraFuli
+/gitops/tests/ @JoseJulianMosqueraFuli
+/ml-platform/tests/ @JoseJulianMosqueraFuli
+/ml-platform/src/pipelines/ @JoseJulianMosqueraFuli
+/products/ @JoseJulianMosqueraFuli
+/scripts/e2e/ @JoseJulianMosqueraFuli
+/scripts/factory/ @JoseJulianMosqueraFuli
+/infra/ @JoseJulianMosqueraFuli

@@ -1,0 +1,38 @@
+name: Especificación de la fábrica
+description: Cambio pequeño, verificable y sujeto a revisión humana
+title: "[factory] "
+body:
+  - type: textarea
+    id: objective
+    attributes:
+      label: Objetivo
+      description: Describe el problema y el resultado. Omite secretos y datos de clientes.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Archivos editables
+      description: Una ruta exacta por línea. Máximo tres. Consulta el alcance en docs/software-factory.md.
+      placeholder: products/pump-leak/model.yaml
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Criterios de aceptación
+      description: Incluye una condición de éxito y otra de rechazo, observables por una persona.
+      placeholder: |
+        - El modelo detecta las fugas con la sensibilidad mínima acordada.
+        - Un candidato insuficiente conserva la versión anterior.
+    validations:
+      required: true
+  - type: dropdown
+    id: verification
+    attributes:
+      label: Verificación
+      options:
+        - make test-products
+        - make test-unit
+    validations:
+      required: true
