@@ -10,7 +10,7 @@ RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
 
 RUN pip install \
         "setuptools==80.10.2" \
-        "mlflow==3.17.2" \
+        "mlflow==3.18.0" \
         "pillow==13.0.0" \
         "sqlalchemy==2.0.49" \
         "alembic==1.18.4" \

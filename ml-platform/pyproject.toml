@@ -35,7 +35,7 @@ dependencies = [
     "scipy>=1.13",
     "pyarrow>=14",
 
-    "mlflow>=3.17.2,<3.18",
+    "mlflow (==3.18.0)",
     "sqlalchemy>=2.0.57,<2.1",
     "tenacity>=7,<9",
 
