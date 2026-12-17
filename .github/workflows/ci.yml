@@ -160,6 +160,9 @@ jobs:
           cd ml-platform
           poetry run pytest tests/ -v
 
+      - name: Verify product training, serving and rejection
+        run: make test-products
+
   # Security scanning
   security-scan:
     name: Security Scan

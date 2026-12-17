@@ -15,6 +15,9 @@ ENV ?= dev
 REGION ?= us-east-1
 CI_PROVIDER ?= github
 MLOPS_TOOLS ?= mlflow,kubeflow,monitoring
+ML_PYTHON ?= poetry run python
+NAME ?= churn
+export NAME
 
 help: ## Show this help message
 	@echo 'Usage: make [target] [ENV=environment]'
@@ -23,7 +26,7 @@ help: ## Show this help message
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z_-]+:.*?## / {printf "  %-20s %s\n", $$1, $$2}' $(MAKEFILE_LIST) | grep -E "(init|plan|apply|destroy|test|clean)"
 	@echo ''
 	@echo 'MLOps Targets:'
-	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z_-]+:.*?## / {printf "  %-20s %s\n", $$1, $$2}' $(MAKEFILE_LIST) | grep -E "mlops-"
+	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z_-]+:.*?## / {printf "  %-20s %s\n", $$1, $$2}' $(MAKEFILE_LIST) | grep -E "mlops-|run-model|serve-model|test-products"
 	@echo ''
 	@echo 'CI/CD Targets:'
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z_-]+:.*?## / {printf "  %-20s %s\n", $$1, $$2}' $(MAKEFILE_LIST) | grep -E "(setup-|validate-)"
@@ -62,6 +65,19 @@ test-terraform-plan: validate-terraform ## Compatibility alias for validation on
 test-unit: ## Run unit tests only (faster)
 	@echo "Running unit tests..."
 	cd ml-platform && PYTHONPATH=src python -m pytest tests/ -v
+
+.PHONY: run-model serve-model test-products
+run-model:
+	@cd ml-platform && GIT_COMMIT=$$(git rev-parse HEAD) $(ML_PYTHON) -m src.cli step run-product \
+		--spec "../products/$$NAME/model.yaml" --work-dir .cache/products
+
+serve-model:
+	@cd ml-platform && export MLFLOW_TRACKING_URI="sqlite:///$$PWD/.cache/products/mlflow.db" && \
+		MLFLOW_REGISTRY_URI="$$MLFLOW_TRACKING_URI" $(ML_PYTHON) -m src.cli step serve \
+		--model-name "$$NAME" --host 127.0.0.1 --port 8080
+
+test-products:
+	cd ml-platform && $(ML_PYTHON) -m pytest ../products/tests -q
 
 test-integration: ## Run integration tests
 	@echo "Running integration tests..."
