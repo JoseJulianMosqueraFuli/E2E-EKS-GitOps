@@ -310,3 +310,68 @@ class TestAliases:
         result = CliRunner().invoke(main, ["step", "set-alias", "--model-name", MODEL_NAME])
         assert result.exit_code == 0, result.output
         assert steps.alias_version(MODEL_NAME) is None
+
+    def test_stale_rollout_and_rollback_leave_current_alias_unchanged(self, mlflow_tmp, frame):
+        model_uri = self._register(mlflow_tmp, frame)
+        steps.register(model_uri, MODEL_NAME)
+        steps.register(model_uri, MODEL_NAME)
+        runner = CliRunner()
+
+        preflight = runner.invoke(
+            main, ["step", "check-alias", "--model-name", MODEL_NAME, "--version", "1"]
+        )
+        assert preflight.exit_code != 0
+        assert "expected version 1" in str(preflight.exception)
+        assert steps.alias_version(MODEL_NAME) == "2"
+
+        for target in ["1", ""]:
+            rollback = runner.invoke(
+                main,
+                [
+                    "step",
+                    "set-alias",
+                    "--model-name",
+                    MODEL_NAME,
+                    "--version",
+                    target,
+                    "--expected-version",
+                    "1",
+                ],
+            )
+            assert rollback.exit_code != 0
+            assert "expected version 1" in str(rollback.exception)
+            assert steps.alias_version(MODEL_NAME) == "2"
+
+        preflight = runner.invoke(
+            main, ["step", "check-alias", "--model-name", MODEL_NAME, "--version", "2"]
+        )
+        assert preflight.exit_code == 0, preflight.output
+        rollback = runner.invoke(
+            main,
+            [
+                "step",
+                "set-alias",
+                "--model-name",
+                MODEL_NAME,
+                "--version",
+                "1",
+                "--expected-version",
+                "2",
+            ],
+        )
+        assert rollback.exit_code == 0, rollback.output
+        assert steps.alias_version(MODEL_NAME) == "1"
+
+        remove = runner.invoke(
+            main,
+            ["step", "set-alias", "--model-name", MODEL_NAME, "--expected-version", "1"],
+        )
+        assert remove.exit_code == 0, remove.output
+        assert steps.alias_version(MODEL_NAME) is None
+
+    def test_check_alias_rejects_missing_alias(self, mlflow_tmp):
+        result = CliRunner().invoke(
+            main, ["step", "check-alias", "--model-name", MODEL_NAME, "--version", "1"]
+        )
+        assert result.exit_code != 0
+        assert "points to none" in str(result.exception)

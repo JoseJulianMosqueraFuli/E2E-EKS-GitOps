@@ -282,10 +282,22 @@ def step_register_cmd(model_uri, model_name, alias, outputs_dir):
 @click.option("--model-name", required=True, help="Registered model name")
 @click.option("--alias", default="champion", help="Alias to move")
 @click.option("--version", default="", help="Target version; empty removes the alias")
-def step_set_alias_cmd(model_name, alias, version):
+@click.option(
+    "--expected-version", help="Require the alias to point to this version before changing it"
+)
+def step_set_alias_cmd(model_name, alias, version, expected_version):
     """Move an alias to a version, or remove it when no version is given."""
-    steps.set_alias(model_name, alias, version)
+    steps.set_alias(model_name, alias, version, expected_version=expected_version)
     click.echo(f"{model_name}@{alias} -> {version or 'removed'}")
+
+
+@step.command("check-alias")
+@click.option("--model-name", required=True, help="Registered model name")
+@click.option("--version", required=True, help="Expected registered version")
+@click.option("--alias", default="champion", help="Alias to check")
+def step_check_alias_cmd(model_name, version, alias):
+    current = steps.check_alias(model_name, version, alias)
+    click.echo(f"{model_name}@{alias} -> {current}")
 
 
 @step.command("backup-db")

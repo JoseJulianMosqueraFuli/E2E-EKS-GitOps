@@ -156,7 +156,9 @@ class TestCLI:
             }
         finally:
             mlflow.set_tracking_uri(previous_tracking)
-            mlflow.set_registry_uri(previous_registry)
+            mlflow.set_registry_uri(
+                None if previous_registry == previous_tracking else previous_registry
+            )
 
     def test_inference_command_with_model_path(
         self,

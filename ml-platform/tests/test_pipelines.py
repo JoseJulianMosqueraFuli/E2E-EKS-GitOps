@@ -24,6 +24,27 @@ class TestTrainingPipelineInit:
         assert pipeline.config is not None
         assert isinstance(pipeline.config, dict)
 
+    @patch("src.pipelines.training_pipeline.DataLoader")
+    @patch("src.pipelines.training_pipeline.mlflow")
+    def test_configuration_is_used_when_initializing_dependencies(self, mock_mlflow, loader):
+        config = {
+            "aws_region": "AWS_REGION",
+            "data": {"s3_bucket": "configured-data"},
+            "mlflow": {
+                "tracking_uri": "sqlite:///configured.db",
+                "registry_uri": "sqlite:///registry.db",
+                "experiment_name": "configured-experiment",
+            },
+        }
+        pipeline = TrainingPipeline(config=config)
+
+        loader.assert_called_once_with(aws_region="AWS_REGION", s3_bucket="configured-data")
+        mock_mlflow.set_tracking_uri.assert_called_once_with("sqlite:///configured.db")
+        mock_mlflow.set_registry_uri.assert_called_once_with("sqlite:///registry.db")
+        mock_mlflow.set_experiment.assert_called_once_with("configured-experiment")
+        config["mlflow"]["experiment_name"] = "changed"
+        assert pipeline.config["mlflow"]["experiment_name"] == "configured-experiment"
+
     @patch("src.pipelines.training_pipeline.mlflow")
     def test_has_run_pipeline_method(self, mock_mlflow):
         """Test TrainingPipeline has the run_pipeline method."""

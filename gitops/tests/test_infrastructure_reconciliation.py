@@ -40,13 +40,13 @@ SOURCES_PATH = INFRASTRUCTURE_PATH / "sources"
 ENVIRONMENTS = ["dev", "staging", "production"]
 
 # Expected addons
-EXPECTED_ADDONS = {"aws-load-balancer-controller", "ebs-csi-driver", "cluster-autoscaler"}
+EXPECTED_ADDONS = {"aws-load-balancer-controller", "cluster-autoscaler"}
 
 # Expected networking components
 EXPECTED_NETWORKING = {"istio", "ingress", "network-policies"}
 
 # Expected security components
-EXPECTED_SECURITY = {"pod-security", "irsa"}
+EXPECTED_SECURITY = {"irsa"}
 
 # Required HelmRelease fields
 REQUIRED_HELM_RELEASE_FIELDS = {"apiVersion", "kind", "metadata", "spec"}
@@ -481,10 +481,11 @@ class TestNetworkingComponents:
         assert len(yaml_files) > 0, "No network policy files found"
 
     @pytest.mark.unit
-    def test_default_deny_policy_exists(self):
-        """Default deny ingress policy must exist."""
-        path = NETWORKING_PATH / "network-policies" / "default-deny-ingress.yaml"
-        assert path.exists(), "default-deny-ingress.yaml not found"
+    def test_mlflow_policy_selects_its_namespace_for_default_deny(self):
+        path = GITOPS_ROOT / "applications/apps/mlflow/base/network-policy.yaml"
+        policy = load_yaml(path)["spec"]
+        assert policy["podSelector"] == {"matchLabels": {}}
+        assert set(policy["policyTypes"]) == {"Ingress", "Egress"}
 
 
 class TestSecurityComponents:
@@ -526,33 +527,17 @@ class TestSecurityComponents:
             )
 
     @pytest.mark.unit
-    def test_pod_security_namespaces_exist(self):
-        """Pod Security Standards namespace definitions must exist."""
-        path = SECURITY_PATH / "pod-security" / "namespaces-pss.yaml"
-        assert path.exists(), "namespaces-pss.yaml not found"
-
-    @pytest.mark.unit
-    def test_pod_security_namespaces_have_enforce_labels(self):
-        """All MLOps namespaces must have pod-security enforce labels."""
-        path = SECURITY_PATH / "pod-security" / "namespaces-pss.yaml"
-        docs = load_yaml_all(path)
-        assert len(docs) > 0, "No documents in namespaces-pss.yaml"
-
-        mlops_namespaces = {"mlflow", "kubeflow", "kserve", "monitoring"}
-        found_namespaces = set()
-
-        for doc in docs:
-            if doc.get("kind") == "Namespace":
-                ns_name = doc.get("metadata", {}).get("name")
-                if ns_name in mlops_namespaces:
-                    found_namespaces.add(ns_name)
-                    labels = doc.get("metadata", {}).get("labels", {})
-                    assert "pod-security.kubernetes.io/enforce" in labels, (
-                        f"Namespace {ns_name} missing pod-security enforce label"
-                    )
-
-        missing = mlops_namespaces - found_namespaces
-        assert not missing, f"Missing namespace definitions: {missing}"
+    @pytest.mark.parametrize("app", ["mlflow", "kubeflow", "kserve", "monitoring"])
+    def test_application_namespaces_own_their_pod_security_labels(self, app):
+        path = GITOPS_ROOT / "applications/apps" / app / "base/namespace.yaml"
+        namespace = load_yaml(path)
+        assert namespace["kind"] == "Namespace"
+        assert namespace["metadata"]["name"] == app
+        labels = namespace["metadata"]["labels"]
+        for mode in ("enforce", "audit", "warn"):
+            assert labels[f"pod-security.kubernetes.io/{mode}"] in {
+                "restricted", "baseline", "privileged"
+            }
 
     @pytest.mark.unit
     def test_irsa_service_accounts_exist(self):

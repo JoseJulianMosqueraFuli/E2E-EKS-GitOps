@@ -75,11 +75,7 @@ def validate_applications(
             if not resource:
                 continue
             kind = resource["kind"]
-            group = (
-                resource["apiVersion"].split("/")[0]
-                if "/" in resource["apiVersion"]
-                else ""
-            )
+            group = resource["apiVersion"].split("/")[0] if "/" in resource["apiVersion"] else ""
             namespace = resource["metadata"].get("namespace", destination["namespace"])
             if not any(
                 d.get(destination_key) == destination[destination_key]
@@ -88,17 +84,16 @@ def validate_applications(
             ):
                 errors.append(f"{metadata['name']}: unauthorized namespace {namespace}")
             whitelist = project[
-                "clusterResourceWhitelist"
-                if kind in CLUSTER_KINDS
-                else "namespaceResourceWhitelist"
+                (
+                    "clusterResourceWhitelist"
+                    if kind in CLUSTER_KINDS
+                    else "namespaceResourceWhitelist"
+                )
             ]
             if not any(
-                rule["group"] == group and rule["kind"] in (kind, "*")
-                for rule in whitelist
+                rule["group"] == group and rule["kind"] in (kind, "*") for rule in whitelist
             ):
-                errors.append(
-                    f"{metadata['name']}: unauthorized resource {group}/{kind}"
-                )
+                errors.append(f"{metadata['name']}: unauthorized resource {group}/{kind}")
             if kind == "ExternalSecret" and "secretStoreRef" not in resource["spec"]:
                 errors.append(f"{metadata['name']}: missing secret store reference")
     if count == 0:

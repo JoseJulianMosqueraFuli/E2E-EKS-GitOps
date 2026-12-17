@@ -35,10 +35,9 @@ def test_dev_addons_layer_only_installs_cert_manager_and_storage():
     }
 
 
-def test_dev_networking_layer_excludes_istio_and_ingress():
+def test_dev_networking_layer_is_empty():
     spec = flux_layers("dev")["infrastructure-networking"]
-    kinds = {doc["kind"] for doc in build(ROOT / spec["path"])}
-    assert kinds == {"NetworkPolicy"}
+    assert build(ROOT / spec["path"]) == []
     assert "healthChecks" not in spec
 
 

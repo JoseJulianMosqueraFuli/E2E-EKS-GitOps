@@ -194,6 +194,7 @@ replacements:
     fieldPaths:
     - spec.templates.[name=validate-deployment-step].container.image
     - spec.templates.[name=set-alias-step].container.image
+    - spec.templates.[name=check-alias-step].container.image
     - spec.templates.[name=reject-candidate-step].container.image
     options:
       delimiter: .
@@ -225,6 +226,7 @@ replacements:
     fieldPaths:
     - spec.templates.[name=validate-deployment-step].container.image
     - spec.templates.[name=set-alias-step].container.image
+    - spec.templates.[name=check-alias-step].container.image
     - spec.templates.[name=reject-candidate-step].container.image
     options:
       delimiter: .

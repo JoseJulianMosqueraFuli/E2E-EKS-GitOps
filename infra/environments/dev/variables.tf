@@ -1,5 +1,11 @@
 # Development Environment Variables
 
+variable "cluster_enabled" {
+  description = "Create the VPC, EKS cluster and workload identities. false keeps only the persistent foundation (KMS, S3, ECR, Glue and the ECR publisher) between test windows."
+  type        = bool
+  default     = true
+}
+
 variable "aws_region" {
   description = "AWS region"
   type        = string

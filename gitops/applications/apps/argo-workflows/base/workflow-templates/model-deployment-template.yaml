@@ -49,8 +49,19 @@ spec:
     dag:
       failFast: false
       tasks:
+      - name: check-champion
+        template: check-alias-step
+        arguments:
+          parameters:
+          - name: model-name
+            value: '{{inputs.parameters.model-name}}'
+          - name: model-version
+            value: '{{inputs.parameters.model-version}}'
+          - name: mlflow-tracking-uri
+            value: '{{inputs.parameters.mlflow-tracking-uri}}'
       - name: roll-out
         template: roll-out-step
+        depends: check-champion
         arguments:
           parameters:
           - name: model-name
@@ -85,6 +96,8 @@ spec:
             value: '{{inputs.parameters.model-name}}'
           - name: version
             value: '{{inputs.parameters.previous-version}}'
+          - name: expected-version
+            value: '{{inputs.parameters.model-version}}'
           - name: mlflow-tracking-uri
             value: '{{inputs.parameters.mlflow-tracking-uri}}'
       - name: roll-back
@@ -199,11 +212,55 @@ spec:
         capabilities:
           drop:
           - ALL
+  - name: check-alias-step
+    inputs:
+      parameters:
+      - name: model-name
+      - name: model-version
+      - name: mlflow-tracking-uri
+    container:
+      image: mlops-platform:0.1.5
+      command:
+      - python
+      - -m
+      - src.cli
+      args:
+      - step
+      - check-alias
+      - --model-name
+      - '{{inputs.parameters.model-name}}'
+      - --version
+      - '{{inputs.parameters.model-version}}'
+      env:
+      - name: MLFLOW_TRACKING_URI
+        value: '{{inputs.parameters.mlflow-tracking-uri}}'
+      - name: AWS_DEFAULT_REGION
+        value: AWS_REGION
+      envFrom:
+      - configMapRef:
+          name: ml-step-env
+          optional: true
+      - secretRef:
+          name: ml-step-credentials
+          optional: true
+      resources:
+        requests:
+          cpu: 100m
+          memory: 256Mi
+        limits:
+          cpu: 500m
+          memory: 512Mi
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop:
+          - ALL
   - name: set-alias-step
     inputs:
       parameters:
       - name: model-name
       - name: version
+      - name: expected-version
       - name: mlflow-tracking-uri
     container:
       image: mlops-platform:0.1.5
@@ -218,6 +275,8 @@ spec:
       - '{{inputs.parameters.model-name}}'
       - --version
       - '{{inputs.parameters.version}}'
+      - --expected-version
+      - '{{inputs.parameters.expected-version}}'
       env:
       - name: MLFLOW_TRACKING_URI
         value: '{{inputs.parameters.mlflow-tracking-uri}}'
@@ -254,7 +313,7 @@ spec:
       - sh
       - -c
       args:
-      - echo "${MODEL_NAME} v${MODEL_VERSION} failed the deployment gate; @champion returned to '${PREVIOUS_VERSION}'" >&2; exit 1
+      - echo "${MODEL_NAME} v${MODEL_VERSION} failed the deployment gate; inspect restore-champion and verify-rollback before retrying" >&2; exit 1
       env:
       - name: MODEL_NAME
         value: '{{inputs.parameters.model-name}}'

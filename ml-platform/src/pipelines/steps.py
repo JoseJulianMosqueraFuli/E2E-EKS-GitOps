@@ -342,8 +342,21 @@ def alias_version(model_name: str, alias: str = "champion") -> Optional[str]:
     return None if version is None else str(version.version)
 
 
-def set_alias(model_name: str, alias: str, version: Optional[str]) -> None:
+def check_alias(model_name: str, version: str, alias: str = "champion") -> str:
+    current = alias_version(model_name, alias)
+    if current != version:
+        raise ValueError(
+            f"{model_name}@{alias} points to {current or 'none'}, expected version {version}"
+        )
+    return current
+
+
+def set_alias(
+    model_name: str, alias: str, version: Optional[str], expected_version: Optional[str] = None
+) -> None:
     """Point ``alias`` to ``version``; an empty version removes the alias."""
+    if expected_version is not None:
+        check_alias(model_name, expected_version, alias)
     client = MlflowClient()
     if version:
         client.set_registered_model_alias(model_name, alias, version)

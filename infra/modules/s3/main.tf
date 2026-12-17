@@ -155,7 +155,6 @@ resource "aws_s3_bucket_policy" "default_security" {
             "aws:SecureTransport" = "false"
           }
         }
-
       }
     ]
   })

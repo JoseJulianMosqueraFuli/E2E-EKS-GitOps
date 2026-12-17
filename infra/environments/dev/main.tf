@@ -52,6 +52,7 @@ resource "aws_kms_alias" "main" {
 # VPC Module
 module "vpc" {
   source = "../../modules/vpc"
+  count  = var.cluster_enabled ? 1 : 0
 
   name_prefix          = local.name_prefix
   vpc_cidr             = var.vpc_cidr
@@ -70,12 +71,13 @@ module "vpc" {
 # EKS Module
 module "eks" {
   source = "../../modules/eks"
+  count  = var.cluster_enabled ? 1 : 0
 
   cluster_name       = "${local.name_prefix}-cluster"
   kubernetes_version = var.kubernetes_version
 
-  public_subnet_ids  = module.vpc.public_subnet_ids
-  private_subnet_ids = module.vpc.private_subnet_ids
+  public_subnet_ids  = module.vpc[0].public_subnet_ids
+  private_subnet_ids = module.vpc[0].private_subnet_ids
 
   endpoint_public_access = var.endpoint_public_access
   public_access_cidrs    = var.public_access_cidrs
@@ -337,10 +339,11 @@ module "glue" {
 data "aws_caller_identity" "current" {}
 module "workload_identity" {
   source            = "../../modules/workload-identity"
+  count             = var.cluster_enabled ? 1 : 0
   name_prefix       = local.name_prefix
   environment       = "dev"
-  oidc_provider_arn = module.eks.oidc_provider_arn
-  oidc_provider_url = module.eks.oidc_provider_url
+  oidc_provider_arn = module.eks[0].oidc_provider_arn
+  oidc_provider_url = module.eks[0].oidc_provider_url
   bucket_arns       = module.s3.bucket_arns
   kms_key_arn       = aws_kms_key.main.arn
   tags              = local.common_tags

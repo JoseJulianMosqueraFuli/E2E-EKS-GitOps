@@ -248,6 +248,11 @@ class TestChampionLookup:
             steps.alias_version("clf")
 
         assert raised.value is error
+        with pytest.raises(MlflowException) as raised:
+            steps.set_alias("clf", "champion", "1", expected_version="2")
+        assert raised.value is error
+        client.set_registered_model_alias.assert_not_called()
+        client.delete_registered_model_alias.assert_not_called()
 
     def test_missing_resolved_version_is_an_error(self, monkeypatch):
         error = MlflowException("Version was removed", ErrorCode.Value("RESOURCE_DOES_NOT_EXIST"))
