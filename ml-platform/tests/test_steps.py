@@ -212,6 +212,55 @@ class TestTrainEvaluateRegister:
         assert report["approved"] is True
 
 
+class TestPositiveClassThresholds:
+    @pytest.fixture(autouse=True)
+    def fake_registry(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        model = SimpleNamespace(predict=lambda frame: frame["prediction"])
+        monkeypatch.setattr(steps.mlflow.sklearn, "load_model", lambda uri: model)
+        monkeypatch.setattr(steps, "_champion", lambda *args: None)
+
+    @pytest.mark.parametrize(
+        "limits, approved",
+        [
+            ({}, True),
+            ({"min_recall": 1 / 3, "min_precision": 0.5}, True),
+            ({"min_recall": 0.4}, False),
+            ({"min_precision": 0.6}, False),
+            ({"min_recall": 0.4, "min_precision": 0.6}, False),
+        ],
+    )
+    def test_positive_thresholds_are_independent_of_weighted_metrics(
+        self, monkeypatch: pytest.MonkeyPatch, limits: dict, approved: bool
+    ) -> None:
+        frame = pd.DataFrame({"target": [0] * 17 + [1] * 3, "prediction": [0] * 16 + [1, 0, 0, 1]})
+        monkeypatch.setattr(steps, "read_table", lambda uri: frame)
+        report = steps.evaluate("model", "test.csv", "clf", "target", "classification", **limits)
+        metrics = report["metrics"]
+        assert metrics["recall"] == pytest.approx(0.85)
+        assert metrics["precision"] > 0.8
+        assert metrics["positive_recall"] == pytest.approx(1 / 3)
+        assert metrics["positive_precision"] == pytest.approx(0.5)
+        assert report["thresholds"] == {"min_score": 0.0, "min_improvement": 0.0, **limits}
+        assert report["approved"] is approved
+        if not approved:
+            for threshold in limits:
+                assert any(threshold in reason for reason in report["reasons"])
+
+    @pytest.mark.parametrize("labels", [[0, 0], [1, 1], [0, 2], [0, 1, 2]])
+    def test_positive_thresholds_require_both_binary_labels(
+        self, monkeypatch: pytest.MonkeyPatch, labels: list[int]
+    ) -> None:
+        frame = pd.DataFrame({"target": labels, "prediction": labels})
+        monkeypatch.setattr(steps, "read_table", lambda uri: frame)
+        args = ("model", "test.csv", "clf", "target", "classification")
+        assert steps.evaluate(*args)["approved"] is True
+        report = steps.evaluate(*args, min_recall=0.0)
+        assert report["approved"] is False
+        assert "both labels 0 and 1" in report["reasons"][0]
+        assert "positive_recall" not in report["metrics"]
+        assert "positive_precision" not in report["metrics"]
+
+
 class TestComputeMetrics:
     def test_multiclass_roc_auc_uses_probabilities(self):
         from sklearn.linear_model import LogisticRegression

@@ -178,6 +178,11 @@ def compute_metrics(task_type: str, model: Any, X: pd.DataFrame, y: pd.Series) -
         "recall": float(recall_score(y, y_pred, average="weighted", zero_division=0)),
         "f1_score": float(f1_score(y, y_pred, average="weighted", zero_division=0)),
     }
+    if set(y.unique()) == {0, 1} and np.isin(y_pred, [0, 1]).all():
+        metrics["positive_recall"] = float(recall_score(y, y_pred, pos_label=1, zero_division=0))
+        metrics["positive_precision"] = float(
+            precision_score(y, y_pred, pos_label=1, zero_division=0)
+        )
     if hasattr(model, "predict_proba") and y.nunique() >= 2:
         proba = model.predict_proba(X)
         try:
@@ -272,6 +277,8 @@ def evaluate(
     min_improvement: float = 0.0,
     alias: str = "champion",
     baseline_score: Optional[float] = None,
+    min_recall: Optional[float] = None,
+    min_precision: Optional[float] = None,
 ) -> Dict[str, Any]:
     """
     Evaluate a candidate on held-out data and decide whether it can be promoted.
@@ -300,6 +307,22 @@ def evaluate(
         approved = False
         reasons.append(f"{primary}={score:.4f} does not beat baseline={baseline_score:.4f}")
 
+    thresholds = {"min_score": min_score, "min_improvement": min_improvement}
+    for metric, minimum in (("recall", min_recall), ("precision", min_precision)):
+        if minimum is None:
+            continue
+        thresholds[f"min_{metric}"] = minimum
+        value = metrics.get(f"positive_{metric}")
+        if not 0 <= minimum <= 1:
+            approved = False
+            reasons.append(f"min_{metric} must be between 0 and 1")
+        elif value is None:
+            approved = False
+            reasons.append(f"min_{metric} requires binary classification with both labels 0 and 1")
+        elif not np.isfinite(value) or value < minimum:
+            approved = False
+            reasons.append(f"positive_{metric}={value:.4f} below min_{metric}={minimum}")
+
     champion_report = None
     champion = _champion(model_name, alias)
     if champion is not None:
@@ -319,7 +342,7 @@ def evaluate(
         "primary_metric": primary,
         "metrics": metrics,
         "champion": champion_report,
-        "thresholds": {"min_score": min_score, "min_improvement": min_improvement},
+        "thresholds": thresholds,
         "reasons": reasons,
         "test_data": test_uri,
     }
