@@ -74,9 +74,55 @@ def test_observer_can_only_read_the_named_service_and_runs_offline(tmp_path: Pat
     assert set(sources) == {"agent.py", "collect.py", "observe.py"}
     for name, code in sources.items():
         (module / name).write_text(code)
-    result = subprocess.check_output(
-        [sys.executable, *container["command"][1:]], cwd=tmp_path, text=True
+    result = subprocess.run(
+        [sys.executable, *container["command"][1:], *container["args"]],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=15,
     )
-    report = json.loads(result)
+    assert result.returncode == 1
+    report = json.loads(result.stdout)
+    assert report["fuentes"]["kserve"] == "credenciales_ausentes"
+    assert report["fuentes"]["argocd"] == "no_consultada"
+    assert report["estado_servicio"] == "desconocido"
     assert report["estado_riesgo"] == "sin_lectura"
     assert report["requiere_revision_humana"]
+
+
+def test_pump_rehearsal_keeps_dev_predictor_and_reuses_its_serving_contract() -> None:
+    overlays = OBSERVER.parent
+    dev = subprocess.check_output(["kustomize", "build", overlays / "dev"], text=True)
+    original = next(item for item in yaml.safe_load_all(dev) if item["kind"] == "InferenceService")
+    assert original["metadata"]["name"] == "default-model"
+    predictor = original["spec"]["predictor"]
+    args = predictor["containers"][0]["args"]
+    assert args[args.index("--model-name") + 1] == "default-model"
+    args[args.index("--model-name") + 1] = "pump-leak"
+    rendered = subprocess.check_output(
+        ["kustomize", "build", ROOT / "scripts/e2e/kind/pump-leak"], text=True
+    )
+    pump = yaml.safe_load(rendered)
+    assert pump["kind"] == "InferenceService"
+    assert pump["metadata"]["name"] == "pump-leak"
+    assert pump["metadata"]["namespace"] == "models"
+    assert pump["spec"]["predictor"] == predictor
+
+
+def test_pump_rehearsal_follows_rollback_and_only_runs_in_ci() -> None:
+    workflow = yaml.safe_load((WORKFLOWS / "e2e-kind.yml").read_text())
+    steps = workflow["jobs"]["smoke"]["steps"]
+    commands = [step.get("run") for step in steps]
+    assert commands.index("make e2e-kind-serve") < commands.index("make e2e-kind-product")
+    assert any(
+        step.get("with", {}).get("build-args") == "GIT_COMMIT=${{ github.sha }}" for step in steps
+    )
+    for context in ("kind-mlops-e2e", "kind-other"):
+        blocked = subprocess.run(
+            ["bash", ROOT / "scripts/e2e/kind-product.sh"],
+            env={"KUBE_CONTEXT": context, "GITHUB_ACTIONS": str(context == "kind-other").lower()},
+            capture_output=True,
+            text=True,
+        )
+        assert blocked.returncode == 1
+        assert "disposable GitHub Actions kind cluster" in blocked.stderr

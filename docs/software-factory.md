@@ -9,8 +9,11 @@ si debe solicitar mantenimiento y si corresponde abrir otro issue.
 
 ## Investigar una señal
 
-Empieza por el [ejercicio de la bomba](../products/README.md). Tras ejecutar
-`make inspect-demo`, este comando reconstruye el informe de prueba sin enviar datos.
+Empieza con `make demo-factory` desde la raíz. El [ejercicio de la bomba](../products/README.md)
+prueba el entrenamiento y la predicción por HTTP en el equipo local. Deja la evidencia
+en `ml-platform/.cache/products/demo-factory.json`. Si prefieres conservar el predictor
+en ejecución, sigue la sección de entrenamiento persistente. Tras ejecutar
+`make inspect-demo`, este comando reconstruye el informe de esa lectura sin enviar datos.
 
 ```bash
 python3 -m scripts.factory.observe --reading ml-platform/.cache/products/demo.json
@@ -30,10 +33,12 @@ python3 -m scripts.factory.observe \
 |---|---|
 | GitHub | Estado del issue y PR, SHA de cabecera, integración y hasta 100 ejecuciones de Actions para ese SHA. Se usa `GH_TOKEN` si existe. Seleccionar ambos números no demuestra que estén vinculados. |
 | MLflow | Último entrenamiento local aceptado, versión, ejecución, SHA de Git, huella del dataset, F1, sensibilidad y precisión. El resumen es una instantánea. |
-| Argo CD y KServe | Con un contexto explícito se consultan `model-serving-dev` en `argocd` y `pump-leak` en `models`. Se comparan revisiones Git y, por separado, versiones del modelo. |
+| Argo CD y KServe | Con un contexto explícito se consultan `model-serving-dev` en `argocd` y `pump-leak` en `models`. Se comparan revisiones Git. KServe muestra la versión anotada en el despliegue. |
 | Inspección | Señal y versión devueltas por el endpoint para un ciclo fechado. Las muestras históricas se identifican como simulación. |
 
-Una divergencia de versiones requiere comprobar el despliegue. Un servicio inaccesible
+El número de versión solo tiene sentido dentro de su registro. Para comprobar el
+despliegue hay que contrastar el alias, la anotación y una respuesta HTTP en el mismo
+entorno. El registro local y el de kind son independientes. Un servicio inaccesible
 impide evaluar una lectura. Ninguna de estas circunstancias demuestra que la bomba
 esté averiada. Si hay indicios de fuga, mantenimiento debe contrastarlos con la telemetría,
 los registros de intervenciones y el régimen de carga. Para estimar impacto en producción
@@ -71,15 +76,38 @@ kustomize build gitops/applications/apps/model-serving/overlays/dev-observer
 
 La cuenta `pump-observer` solo recibe `get` sobre el InferenceService `pump-leak` en
 `models`. El Job lee esa condición una vez y escribe el resultado JSON en su salida.
+Si falta el recurso, se deniega el acceso o la respuesta es inválida, el Job conserva
+el informe y termina con error. Revisa `fuentes.kserve` para identificar la causa.
+Si la consulta devuelve `Ready=False`, el informe indica `estado_servicio=no_listo`.
+En ambos casos `estado_riesgo=sin_lectura` porque el Job carece de datos del activo.
 No consulta Argo CD, MLflow local ni proveedores de IA. No recibe claves de terceros.
 El código se monta desde un ConfigMap versionado por Kustomize. El Job usa la imagen
 compartida y requiere que el namespace, la imagen de dev y el acceso al API existan.
 
-El overlay es opcional y está fuera del ApplicationSet. El servicio actual de dev sigue
-siendo `default-model`. El registro SQLite local no se replica a EKS. Antes de activar
-el observador hay que publicar el modelo aprobado en el registro del entorno, declarar
-su InferenceService en GitOps y verificar una petición real. Staging y producción se
-aplazan hasta demostrar ese recorrido en dev.
+### Ensayo en el clúster temporal de GitHub Actions
+
+El [workflow E2E](../.github/workflows/e2e-kind.yml) ejecuta
+[`make e2e-kind-product`](../scripts/e2e/kind-product.sh) después de comprobar que
+`default-model` vuelve a v2 tras rechazar v3. Este paso solo corre en GitHub Actions.
+
+1. Una instancia de la imagen compartida lee el producto desde un ConfigMap. El comando
+   `step run-product --tracking-uri` usa el MLflow de kind para el seguimiento, los
+   artefactos y el registro. La imagen debe incluir el SHA completo en `GIT_COMMIT`.
+2. Tras superar la evaluación se crea un [InferenceService independiente](../scripts/e2e/kind/pump-leak/kustomization.yaml)
+   con el mismo contrato de servicio de dev y el alias `pump-leak@champion`.
+3. El Job de observación comprueba el estado de KServe. Otro pod reproduce los dos
+   ciclos históricos. La prueba exige que el SHA coincida con el de Actions, que KServe
+   esté listo, que las versiones del registro, el despliegue y ambas respuestas HTTP
+   coincidan y que las señales sean 0 y 1, en ese orden.
+
+En el artefacto `serving-kind-evidence`, abre `pump-leak/report.json` tras un éxito.
+Si falla, busca el último archivo disponible entre `training.json`, `observer.json`
+y `cycles.json` y consulta el paso fallido. No hacen falta credenciales de AWS ni de IA.
+
+La prueba de kind queda fuera del ApplicationSet. Dev sigue declarando `default-model`.
+La activación de `pump-leak` en dev y la comprobación de Argo CD están pendientes en
+[#106](project/backlog.md#fábrica-de-software-y-mantenimiento). Staging y producción
+esperan además la evaluación con datos de planta.
 
 ## Convertir un hallazgo en una orden de trabajo
 

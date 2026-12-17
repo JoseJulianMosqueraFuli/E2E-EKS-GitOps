@@ -9,21 +9,40 @@ El modelo clasifica el ciclo terminado. Queda por medir cuánto aviso daría ant
 parada, si reduciría pérdidas de producción y si funciona con equipos de fabricación de chips.
 Los [datos y su preparación](pump-leak/DATA.md) proceden de un banco hidráulico experimental.
 
-## Entrenar y probar sin AWS
+## Ensayo completo sin infraestructura
 
 Desde la raíz, usa Python 3.11–3.14 y las dependencias de [ML](../ml-platform/README.md).
 Si ya tienes el entorno, puedes omitir la instalación.
 
 ```bash
 (cd ml-platform && poetry install -E dev)
+make demo-factory
+```
+
+Si usas un entorno existente sin Poetry, exporta `ML_PYTHON` con la ruta absoluta a su
+ejecutable de Python antes de usar Make en cada terminal.
+
+El ensayo entrena y evalúa el producto, registra el campeón en un MLflow temporal y
+levanta el predictor en un puerto libre de `127.0.0.1`. Envía dos ciclos históricos por
+HTTP. Comprueba el nombre, la versión y las dos señales, primero 0 y luego 1. El
+observador prepara un borrador para revisión humana sin llamar a un proveedor de IA
+ni enviar mensajes. El proceso cierra el servidor y elimina el registro temporal.
+
+Abre `ml-platform/.cache/products/demo-factory.json` para consultar la última prueba
+correcta. Incluye las métricas, la huella del dataset, las dos lecturas y los informes.
+Cada lectura está marcada como simulación. La hora indica cuándo se reprodujo el ciclo.
+El estado de KServe queda sin comprobar en el ensayo local.
+
+## Mantener el modelo disponible para otras consultas
+
+```bash
 make run-model NAME=pump-leak
 make observe
 make serve-model NAME=pump-leak
 ```
 
-Si usas un entorno existente sin Poetry, exporta `ML_PYTHON` con la ruta absoluta a su
-ejecutable de Python antes de usar Make en cada terminal. El entrenamiento usa SQLite
-y artefactos bajo `ml-platform/.cache/products/`. El servidor local carga
+El entrenamiento persistente usa SQLite y artefactos bajo
+`ml-platform/.cache/products/`. El servidor local carga
 `pump-leak@champion` al arrancar. Reinícialo si cambia el alias.
 
 En una segunda terminal, desde la raíz, comprueba los dos casos reservados y el informe.

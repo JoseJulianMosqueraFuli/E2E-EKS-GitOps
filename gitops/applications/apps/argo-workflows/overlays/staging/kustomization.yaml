@@ -562,13 +562,24 @@ replacements:
   targets:
   - select:
       kind: WorkflowTemplate
-      name: (ml-pipeline|model-training|model-deployment|model-retraining)-template
+      name: ml-pipeline-template
+    fieldPaths:
+    - spec.arguments.parameters.[name=mlflow-tracking-uri].value
+  - select:
+      kind: WorkflowTemplate
+      name: model-training-template
+    fieldPaths:
+    - spec.arguments.parameters.[name=mlflow-tracking-uri].value
+  - select:
+      kind: WorkflowTemplate
+      name: model-retraining-template
     fieldPaths:
     - spec.arguments.parameters.[name=mlflow-tracking-uri].value
   - select:
       kind: WorkflowTemplate
       name: model-deployment-template
     fieldPaths:
+    - spec.arguments.parameters.[name=mlflow-tracking-uri].value
     - spec.templates.[name=model-deployment].inputs.parameters.[name=mlflow-tracking-uri].default
 configMapGenerator:
 - name: platform-resources

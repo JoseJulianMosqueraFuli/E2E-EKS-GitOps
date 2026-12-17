@@ -13,9 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PRODUCT = ROOT / "products/pump-leak"
 
 
-def verify(
-    training: dict, cycles: list[dict], commit: str, observer: dict | None = None
-) -> dict:
+def verify(training: dict, cycles: list[dict], commit: str, observer: dict | None = None) -> dict:
     version = training["version"]
     if (
         training["model"] != "pump-leak"
@@ -24,6 +22,7 @@ def verify(
         or not re.fullmatch("[a-f0-9]{40}", commit)
         or training["git_commit"] != commit
         or training["predictions"] != [0, 1]
+        or any(type(signal) is not int for signal in training["predictions"])
     ):
         raise ValueError("Revisa el modelo, el SHA y los casos de referencia del entrenamiento.")
     if len(cycles) != 2:
@@ -36,7 +35,9 @@ def verify(
             or type(cycle["signal"]) is not int
             or cycle["signal"] != expected
         ):
-            raise ValueError(f"El servicio no confirmó la versión o señal del ciclo {expected + 1}.")
+            raise ValueError(
+                f"El servicio no confirmó la versión o señal del ciclo {expected + 1}."
+            )
     if observer is not None and (
         observer["fuentes"]["kserve"] != "consultada"
         or observer["estado_servicio"] != "listo"
@@ -48,15 +49,22 @@ def verify(
     return {
         "entorno": "kind" if observer is not None else "local",
         "entrenamiento": training,
+        "servicio_http": {"version": version, "respuestas_verificadas": len(cycles)},
         "ciclos_historicos": cycles,
         "observador_kubernetes": observer,
+        "borrador_cliente": (
+            "Probamos el sistema con dos ciclos históricos de una bomba hidráulica. "
+            "Identificó indicios de fuga interna solo en el segundo, tal como se esperaba. "
+            "Para evaluar su equipo necesitamos una lectura reciente y la revisión "
+            "de mantenimiento."
+        ),
+        "requiere_revision_humana": True,
     }
 
 
 def _local(work: Path) -> dict:
     import mlflow
     import uvicorn
-
     from src.pipelines import inspection, product, serving
 
     uri = f"sqlite:///{work / 'mlflow.db'}"
@@ -107,7 +115,10 @@ def main() -> None:
             output = ROOT / "ml-platform/.cache/products/demo-factory.json"
         reports = [
             observe.report(
-                cycle, None, None, latest_path=work / "pump-leak/latest.json",
+                cycle,
+                None,
+                None,
+                latest_path=work / "pump-leak/latest.json",
                 in_cluster=bool(args.kind_evidence),
             )
             for cycle in result["ciclos_historicos"]
@@ -116,11 +127,11 @@ def main() -> None:
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(result, indent=2, ensure_ascii=False, allow_nan=False) + "\n")
     print(f"Ensayo {result['entorno']} de pump-leak@champion v{result['entrenamiento']['version']}")
-    for report in reports:
-        print(report["hechos"][0])
-    print(reports[-1]["siguiente_paso"])
+    print("El predictor respondió por HTTP con la versión registrada en ambos ciclos.")
+    for index, report in enumerate(reports, start=1):
+        print(f"{index}. {report['hechos'][0]}")
     print("Borrador para revisión humana")
-    print(reports[-1]["borrador_cliente"])
+    print(result["borrador_cliente"])
     print(f"Evidencia en {output}")
 
 

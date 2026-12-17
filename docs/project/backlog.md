@@ -276,7 +276,7 @@ Los estados por ID y la evidencia de la revision sustituyen los antiguos totales
 | # | Pendiente | Evidencia de cierre |
 |---|---|---|
 | 105 | Activar el primer ciclo de la [fábrica](../software-factory.md) con entornos protegidos y controles de rama. El constructor y tres revisores tienen pruebas con respuestas simuladas. | Issue autorizado, pruebas verificadas en Actions, PR en borrador, bloqueo de una propuesta fuera de alcance y aprobación humana. Comprobar la protección efectiva de CODEOWNERS. |
-| 106 | Validar [pump-leak](../../products/README.md) en dev tras #52. El producto y la inspección funcionan localmente. El Job de observación es opcional. | Registrar en MLflow del entorno, servir por KServe, contrastar versión, señal y estado de Argo CD. Validar fallos omitidos y falsas alarmas con datos de planta antes de promover a staging y producción. |
+| 106 | Validar [pump-leak](../../products/README.md) en dev tras #52. El ensayo local funciona con `make demo-factory`. El [ensayo en kind](../software-factory.md#ensayo-en-el-clúster-temporal-de-github-actions) está implementado y pendiente de un run verde. | Verificar el informe de kind con las dos predicciones y la versión de KServe. En dev, registrar en MLflow, servir por KServe y contrastar el estado de Argo CD. Validar fallos omitidos y falsas alarmas con datos de planta antes de promover a staging y producción. |
 
 ## LOW (27)
 
