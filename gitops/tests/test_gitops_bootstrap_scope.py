@@ -114,8 +114,7 @@ def test_argocd_server_patch_replaces_upstream_configmap_references(tmp_path: Pa
     (tmp_path / "kustomization.yaml").write_text(
         yaml.safe_dump({"resources": ["server.yaml"], "patches": [{"path": patch.name}]})
     )
-    (tmp_path / "server.yaml").write_text(
-        """apiVersion: apps/v1
+    (tmp_path / "server.yaml").write_text("""apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: argocd-server
@@ -134,9 +133,8 @@ spec:
             - name: ARGOCD_SERVER_BASEHREF
               valueFrom:
                 configMapKeyRef: {name: argocd-cmd-params-cm, key: server.basehref}
-"""
-    )
-    deployment, = build(tmp_path)
+""")
+    (deployment,) = build(tmp_path)
     server = deployment["spec"]["template"]["spec"]["containers"][0]
     env = {entry["name"]: entry for entry in server["env"]}
     assert all(not ("value" in entry and "valueFrom" in entry) for entry in env.values())
