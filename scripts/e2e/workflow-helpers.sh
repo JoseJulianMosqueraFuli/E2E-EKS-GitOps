@@ -11,6 +11,12 @@ metadata:
 spec:
   workflowTemplateRef:
     name: model-training-template
+  podSpecPatch: |
+    containers:
+      - name: main
+        resources:
+          requests:
+            cpu: 250m
   arguments:
     parameters:
       - name: data-path
@@ -70,6 +76,8 @@ expect() {
   echo "OK: ${what} = ${actual}"
 }
 
-workflow_output() {
-  kc -n argo-workflows get "$1" -o jsonpath="{.status.outputs.parameters[?(@.name==\"$2\")].value}"
+expect_registration() {
+  local name="$1" version="$2" previous="$3"
+  expect "$(node_field "$name" register-model model-version)" "$version" "v$version registered"
+  expect "$(node_field "$name" register-model previous-version)" "$previous" "v$version replaces"
 }

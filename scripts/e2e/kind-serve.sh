@@ -94,8 +94,7 @@ expect "$(served_version)" "1" "rolled-out version"
 log "Train and deploy v2"
 TRAIN2="$(submit_training -1.0 "$TRAINING_DATA")"
 wait_workflow "$TRAIN2"
-expect "$(workflow_output "$TRAIN2" model-version)" "2" "v2 registered"
-expect "$(workflow_output "$TRAIN2" previous-version)" "1" "v2 replaces"
+expect_registration "$TRAIN2" 2 1
 DEPLOY2="$(submit_deployment 2 1)"
 wait_workflow "$DEPLOY2"
 expect "$(served_version)" "2" "rolled-out version"
@@ -150,8 +149,7 @@ kc -n argo-workflows wait --for=jsonpath='{.status.phase}'=Succeeded pod/e2e-sch
 log "v3 needs a feature production requests do not send: the gate must restore v2"
 TRAIN3="$(submit_training -1.0 "$SCHEMA_CHANGE_DATA")"
 wait_workflow "$TRAIN3"
-expect "$(workflow_output "$TRAIN3" model-version)" "3" "v3 registered"
-expect "$(workflow_output "$TRAIN3" previous-version)" "2" "v3 replaces"
+expect_registration "$TRAIN3" 3 2
 DEPLOY3="$(submit_deployment 3 2)"
 if wait_workflow "$DEPLOY3"; then
   echo "FAIL: the v3 deployment should have been rejected"
