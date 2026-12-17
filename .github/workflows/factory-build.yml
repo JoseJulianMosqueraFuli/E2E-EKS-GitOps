@@ -1,0 +1,107 @@
+name: Factory builder
+
+on:
+  issues:
+    types: [labeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: factory-issue-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  propose:
+    if: >-
+      vars.FACTORY_ENABLED == 'true' &&
+      github.event.label.name == 'factory:build' &&
+      github.event.issue.state == 'open' &&
+      github.event.sender.login == github.repository_owner &&
+      github.actor == github.repository_owner
+    runs-on: ubuntu-latest
+    environment: factory-builder
+    timeout-minutes: 5
+    outputs:
+      proposal: ${{ steps.agent.outputs.proposal }}
+      branch: ${{ steps.agent.outputs.branch }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: agent
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}
+        run: python3 -m scripts.factory.flow propose
+
+  verify:
+    needs: propose
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14.10"
+      - uses: snok/install-poetry@v1
+        with:
+          version: "2.5.1"
+      - run: cd ml-platform && poetry install -E dev
+      - name: Validate scope and apply proposed edits
+        env:
+          PROPOSAL: ${{ needs.propose.outputs.proposal }}
+        run: |
+          python -m scripts.factory.flow materialize
+          git add -- products/pump-leak/model.yaml ml-platform/src/models ml-platform/src/data
+          git diff --cached --check
+      - name: Run both verification targets without deployment credentials
+        run: |
+          make validate-python
+          make test-unit
+          make test-products
+
+  publish:
+    needs: [propose, verify]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: factory-publisher
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Reconstruct only the verified proposal in a fresh checkout
+        env:
+          PROPOSAL: ${{ needs.propose.outputs.proposal }}
+        run: |
+          python3 -m scripts.factory.flow materialize
+          git add -- products/pump-leak/model.yaml ml-platform/src/models ml-platform/src/data
+          git diff --cached --check
+      - id: app
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ vars.FACTORY_APP_CLIENT_ID }}
+          private-key: ${{ secrets.FACTORY_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Publish a draft for human review
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          BOT: ${{ steps.app.outputs.app-slug }}[bot]
+          EXPECTED_BOT: ${{ vars.FACTORY_BOT }}
+          BRANCH: ${{ needs.propose.outputs.branch }}
+          ISSUE: ${{ github.event.issue.number }}
+          BASE: ${{ github.event.repository.default_branch }}
+        run: |
+          test "$BOT" = "$EXPECTED_BOT"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$BASE" --jq .sha)" = "$GITHUB_SHA"
+          git config user.name "$BOT"
+          git config user.email "$BOT@users.noreply.github.com"
+          git commit -m "feat(factory): implement issue #$ISSUE"
+          gh auth setup-git
+          git push origin "HEAD:refs/heads/$BRANCH"
+          gh pr create --draft --base "$BASE" --head "$BRANCH" \
+            --title "Factory issue #$ISSUE" \
+            --body "Closes #$ISSUE. Verified by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. Human review required."

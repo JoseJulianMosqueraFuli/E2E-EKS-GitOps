@@ -1,0 +1,207 @@
+import argparse
+import json
+import os
+import re
+from collections import Counter
+from datetime import datetime
+from pathlib import Path
+
+from scripts.factory import agent, collect
+
+LATEST = Path(__file__).resolve().parents[2] / "ml-platform/.cache/products/pump-leak/latest.json"
+MESSAGES = {
+    "sin_lectura": (
+        "Solicitar una lectura con fecha, activo y versión del modelo.",
+        "Falta una lectura de inspección para evaluar la señal de la bomba.",
+    ),
+    "simulacion": (
+        "Contrastar el ejercicio con la etiqueta del ciclo histórico.",
+        "Se revisó una simulación con datos históricos. No documenta un incidente actual.",
+    ),
+    "indicios_para_revision": (
+        "Pedir a un especialista que contraste la lectura y su fecha con el historial del activo.",
+        "El modelo detectó indicios compatibles con una fuga interna en la lectura analizada. "
+        "La señal requiere revisión técnica y no confirma una avería.",
+    ),
+    "sin_indicios_en_lectura": (
+        "Comprobar la fecha y la cobertura de la lectura con el responsable del activo.",
+        "El modelo no detectó indicios de fuga interna en la lectura analizada. "
+        "Una sola lectura no establece el estado actual de la bomba.",
+    ),
+}
+
+
+def _load(path: Path) -> dict:
+    with path.open("rb") as source:
+        raw = source.read(65_537)
+    if len(raw) > 65_536:
+        raise ValueError("Archivo demasiado grande")
+    data = json.loads(raw)
+    if (
+        not isinstance(data, dict)
+        or data.get("model") != "pump-leak"
+        or not re.fullmatch(r"[1-9][0-9]{0,18}", data.get("version", ""))
+    ):
+        raise ValueError("Modelo o versión inválidos")
+    return data
+
+
+def _inspection(reading: dict, facts: list[str], refs: dict) -> str:
+    signal, demo = reading["signal"], reading["demo"]
+    if (
+        type(signal) is not int
+        or signal not in (0, 1)
+        or type(demo) is not bool
+        or not re.fullmatch(r"[a-zA-Z0-9_.-]{1,64}", reading["asset"])
+        or datetime.fromisoformat(reading["observed_at"]).tzinfo is None
+    ):
+        raise ValueError("Lectura inválida")
+    refs["activo"] = reading["asset"]
+    refs["fecha_lectura"] = reading["observed_at"]
+    source = "Simulación sobre un ciclo histórico" if demo else "Inspección local"
+    result = "con indicios" if signal else "sin indicios"
+    facts.append(f"{source} con pump-leak v{reading['version']}, {result} de fuga interna.")
+    if demo:
+        return "simulacion"
+    return "indicios_para_revision" if signal else "sin_indicios_en_lectura"
+
+
+def _training(latest: dict, facts: list[str], refs: dict, missing: list[str]) -> None:
+    metrics = ("score", "baseline", "positive_recall", "positive_precision")
+    if (
+        latest["alias"] != "champion"
+        or latest["metric"] != "f1_score"
+        or any(type(latest[k]) not in (int, float) or not 0 <= latest[k] <= 1 for k in metrics)
+        or not re.fullmatch("[a-f0-9]{32}", latest["run_id"])
+        or not re.fullmatch("[a-f0-9]{64}", latest["dataset_sha256"])
+    ):
+        raise ValueError("Resumen de entrenamiento inválido")
+    refs.update(run_id=latest["run_id"], dataset_sha256=latest["dataset_sha256"])
+    if re.fullmatch("[a-f0-9]{40}", latest.get("git_commit", "")):
+        refs["git_commit"] = latest["git_commit"]
+    else:
+        missing.append("Falta el SHA del código de entrenamiento.")
+    facts.append(
+        f"Último resumen de MLflow local para pump-leak@champion v{latest['version']}. "
+        f"F1 ponderado {latest['score']:.4f}, referencia {latest['baseline']:.4f}, "
+        f"sensibilidad {latest['positive_recall']:.4f} y precisión de la clase positiva "
+        f"{latest['positive_precision']:.4f}. Las predicciones de ejemplo son de prueba."
+    )
+
+
+def report(reading: dict | None, github: dict | None, cluster: dict | None) -> dict:
+    facts, missing, differences = [], [], []
+    refs, versions = {}, {}
+    risk = "sin_lectura"
+    if reading:
+        risk = _inspection(reading, facts, refs)
+        versions["lectura"] = reading["version"]
+    if risk in ("simulacion", "sin_lectura"):
+        missing.append("Falta una lectura de inspección del activo fuera de una simulación.")
+    else:
+        missing.append("Falta confirmar la vigencia de la lectura y la evaluación técnica.")
+    if LATEST.exists():
+        latest = _load(LATEST)
+        _training(latest, facts, refs, missing)
+        versions["MLflow local"] = latest["version"]
+    else:
+        missing.append("Falta el resumen local de MLflow para pump-leak.")
+
+    if github:
+        issue, pr = github["issue"], github["pr"]
+        refs.update(repo=github["repo"], issue=issue["number"], pr=pr["number"])
+        refs.update(head_sha=pr["head_sha"], merge_commit_sha=pr["merge_commit_sha"])
+        refs["ejecuciones"] = [run["id"] for run in github["runs"]]
+        states = {"open": "abierto", "closed": "cerrado", None: "sin confirmar"}
+        change = "integrado" if pr["merged"] else states[pr["state"]]
+        facts.append(f"GitHub muestra el issue {states[issue['state']]} y el PR {change}.")
+        outcomes = Counter(run["conclusion"] or run["status"] for run in github["runs"])
+        if outcomes:
+            counts = ", ".join(f"{n} {state}" for state, n in sorted(outcomes.items()))
+            facts.append(f"GitHub Actions para el SHA de cabecera del PR registró {counts}.")
+        for item in github["unavailable"]:
+            missing.append(f"Datos incompletos de GitHub para {item}.")
+        missing.append("La selección manual del issue y del PR no prueba su vinculación.")
+    else:
+        missing.append("GitHub y sus ejecuciones no se consultaron.")
+
+    if cluster:
+        service, app = cluster["inference_service"], cluster["application"]
+        refs["revision_argocd"] = app["revision"]
+        if service["model_version"]:
+            versions["KServe"] = service["model_version"]
+        facts.append(
+            f"KServe muestra Ready={service['ready'] or 'desconocido'} y versión anotada "
+            f"{service['model_version'] or 'desconocida'}. Argo CD informa "
+            f"{app['sync'] or 'sin sincronización conocida'} y {app['health'] or 'salud desconocida'}."
+        )
+        for item in cluster["unavailable"]:
+            missing.append(f"Datos incompletos de Kubernetes para {item}.")
+        missing.append("Falta verificar la versión servida en una respuesta real del endpoint.")
+    else:
+        missing.append("KServe y Argo CD no se consultaron.")
+
+    if len(set(versions.values())) > 1:
+        differences.append("Difieren las versiones de modelo en " + ", ".join(versions) + ".")
+    training, deployed = refs.get("git_commit"), refs.get("revision_argocd")
+    head, merged = refs.get("head_sha"), refs.get("merge_commit_sha")
+    if training and head and training not in (head, merged):
+        differences.append("El SHA de entrenamiento no coincide con los SHA conocidos del PR.")
+    if deployed and (merged or head) and deployed != (merged or head):
+        origin = "integración" if merged else "cabecera"
+        differences.append(f"La revisión de Argo CD difiere del SHA de {origin} del PR.")
+    if training and deployed and training != deployed:
+        differences.append("Difieren el SHA de entrenamiento y la revisión de Argo CD.")
+
+    next_step, draft = MESSAGES[risk]
+    if differences:
+        next_step += " Revisar también la trazabilidad de las versiones indicadas."
+    return {
+        "estado_riesgo": risk,
+        "hechos": facts,
+        "faltantes": missing,
+        "divergencias": differences,
+        "referencias_locales": {**refs, "versiones": versions},
+        "siguiente_paso": next_step,
+        "borrador_cliente": draft,
+        "requiere_revision_humana": True,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Observar pump-leak", allow_abbrev=False)
+    parser.add_argument("--reading", type=Path, help="JSON local de una inspección")
+    parser.add_argument("--repo", help="Consultar GitHub con OWNER/REPO, --issue y --pr")
+    parser.add_argument("--issue", type=int)
+    parser.add_argument("--pr", type=int)
+    parser.add_argument("--context", help="Consultar KServe y Argo CD en este contexto")
+    parser.add_argument("--ask", help="Enviar la pregunta y un resumen mínimo a Anthropic")
+    args = parser.parse_args(argv)
+    github_args = (args.repo, args.issue, args.pr)
+    if github_args.count(None) not in (0, 3):
+        parser.error("Indica --repo, --issue y --pr juntos.")
+    try:
+        reading = _load(args.reading) if args.reading else None
+        github = collect.github_evidence(*github_args) if args.repo is not None else None
+        cluster = collect.cluster_evidence(args.context) if args.context is not None else None
+        result = report(reading, github, cluster)
+    except (ValueError, TypeError, KeyError, OSError, RecursionError):
+        parser.error("Revisa el formato de los archivos y los parámetros de consulta.")
+    if args.ask is not None:
+        question = args.ask
+        if reading:
+            question = question.replace(reading["asset"], "el activo")
+        for name in ("GH_TOKEN", "GITHUB_TOKEN", "ANTHROPIC_API_KEY"):
+            if os.environ.get(name) and os.environ[name] in question:
+                parser.error("La pregunta contiene credenciales.")
+        fields = ("estado_riesgo", "hechos", "faltantes", "divergencias")
+        try:
+            result["explicacion"] = agent.explain(question, {k: result[k] for k in fields})
+        except agent.AgentError:
+            result["error"] = "No se pudo generar la explicación. Se conserva el informe local."
+    print(json.dumps(result, indent=2, ensure_ascii=False))
+    return int("error" in result)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

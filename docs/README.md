@@ -23,7 +23,8 @@ Guides are available in English or Spanish, depending on the topic.
 | Understand the platform and repository layout | [Architecture](architecture/implementation.md) |
 | Contribute a change and choose the right checks | [Contributing](contributing.md) |
 | Explore the ML code locally (optional) | [ML setup and step reference](../ml-platform/README.md) · [Local walkthrough](quick-start-guide.md) |
-| Train and serve the first declarative model locally | [Churn example and product contract](../products/README.md) |
+| Detect pump leakage and verify the deployed model | [Maintenance example and product contract](../products/README.md) |
+| Build a draft PR from a spec and inspect delivery evidence | [Software factory](software-factory.md) |
 
 ## Find the source of truth
 

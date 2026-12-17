@@ -1,0 +1,16 @@
+[
+  {
+    "flow_mean_l_min": 6.681332,
+    "pressure_mean_bar": 161.275372,
+    "motor_power_mean_w": 2539.548433,
+    "temperature_mean_c": 35.450417,
+    "vibration_mean_mm_s": 0.548417
+  },
+  {
+    "flow_mean_l_min": 6.376382,
+    "pressure_mean_bar": 160.517065,
+    "motor_power_mean_w": 2562.6102,
+    "temperature_mean_c": 35.8592,
+    "vibration_mean_mm_s": 0.547733
+  }
+]

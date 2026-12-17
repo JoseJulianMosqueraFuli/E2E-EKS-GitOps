@@ -16,8 +16,8 @@ REGION ?= us-east-1
 CI_PROVIDER ?= github
 MLOPS_TOOLS ?= mlflow,kubeflow,monitoring
 ML_PYTHON ?= poetry run python
-NAME ?= churn
-export NAME
+NAME ?= pump-leak
+run-model serve-model: export NAME := $(NAME)
 
 help: ## Show this help message
 	@echo 'Usage: make [target] [ENV=environment]'
@@ -26,7 +26,8 @@ help: ## Show this help message
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z_-]+:.*?## / {printf "  %-20s %s\n", $$1, $$2}' $(MAKEFILE_LIST) | grep -E "(init|plan|apply|destroy|test|clean)"
 	@echo ''
 	@echo 'MLOps Targets:'
-	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z_-]+:.*?## / {printf "  %-20s %s\n", $$1, $$2}' $(MAKEFILE_LIST) | grep -E "mlops-|run-model|serve-model|test-products"
+	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z_-]+:.*?## / {printf "  %-20s %s\n", $$1, $$2}' $(MAKEFILE_LIST) | grep -E "mlops-"
+	@echo "  run-model, serve-model, test-products, observe  Local model and evidence (NAME=$(NAME))"
 	@echo ''
 	@echo 'CI/CD Targets:'
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z_-]+:.*?## / {printf "  %-20s %s\n", $$1, $$2}' $(MAKEFILE_LIST) | grep -E "(setup-|validate-)"
@@ -64,9 +65,9 @@ test-terraform-plan: validate-terraform ## Compatibility alias for validation on
 
 test-unit: ## Run unit tests only (faster)
 	@echo "Running unit tests..."
-	cd ml-platform && PYTHONPATH=src python -m pytest tests/ -v
+	cd ml-platform && $(ML_PYTHON) -m pytest tests/ -v
 
-.PHONY: run-model serve-model test-products
+.PHONY: run-model serve-model test-products observe
 run-model:
 	@cd ml-platform && GIT_COMMIT=$$(git rev-parse HEAD) $(ML_PYTHON) -m src.cli step run-product \
 		--spec "../products/$$NAME/model.yaml" --work-dir .cache/products
@@ -78,6 +79,9 @@ serve-model:
 
 test-products:
 	cd ml-platform && $(ML_PYTHON) -m pytest ../products/tests -q
+
+observe:
+	@python3 -m scripts.factory.observe
 
 test-integration: ## Run integration tests
 	@echo "Running integration tests..."

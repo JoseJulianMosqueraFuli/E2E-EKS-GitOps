@@ -109,6 +109,7 @@ def split_dataset(
     task_type: str,
     test_size: float = 0.2,
     seed: int = 42,
+    chronological: bool = False,
 ) -> Tuple[str, str]:
     """Split raw data into train/test sets before any fitting, to avoid leakage."""
     _check_task_type(task_type)
@@ -121,10 +122,14 @@ def split_dataset(
         raise ValueError(f"Need at least 10 rows to split, got {len(df)}")
 
     stratify = None
-    if task_type == "classification" and df[target].value_counts().min() >= 2:
+    if not chronological and task_type == "classification" and df[target].value_counts().min() >= 2:
         stratify = df[target]
     train_df, test_df = train_test_split(
-        df, test_size=test_size, random_state=seed, stratify=stratify
+        df,
+        test_size=test_size,
+        random_state=None if chronological else seed,
+        shuffle=not chronological,
+        stratify=stratify,
     )
 
     prefix = output_prefix.rstrip("/")

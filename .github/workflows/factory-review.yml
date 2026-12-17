@@ -1,0 +1,68 @@
+name: Factory review
+
+on:
+  pull_request:
+    branches: [main, staging]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: factory-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  gates:
+    name: Workflow integrity
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: trusted
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: candidate
+          persist-credentials: false
+      - run: python3 -I -m pip install PyYAML==6.0.3
+      - run: python3 -I trusted/scripts/factory/check_gates.py --root candidate
+
+  review:
+    name: Factory / ${{ matrix.role }}
+    if: >-
+      vars.FACTORY_ENABLED == 'true' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.head_ref, 'factory/') &&
+      github.event.pull_request.user.login == vars.FACTORY_BOT
+    strategy:
+      fail-fast: false
+      matrix:
+        role: [correctness, security, tests]
+    runs-on: ubuntu-latest
+    environment: factory-reviewers
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Read the original issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$GITHUB_HEAD_REF" =~ ^factory/([0-9]+)-[0-9]+-[a-f0-9]{20}$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/issues/${BASH_REMATCH[1]}" > "$RUNNER_TEMP/spec.json"
+      - name: Review changes as data using the base revision
+        env:
+          ROLE: ${{ matrix.role }}
+          FACTORY_ISSUE: ${{ runner.temp }}/spec.json
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}
+        run: python3 -m scripts.factory.flow "$ROLE"

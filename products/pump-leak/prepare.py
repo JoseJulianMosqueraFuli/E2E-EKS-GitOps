@@ -6,7 +6,7 @@ from pathlib import Path
 from statistics import fmean
 from zipfile import ZipFile
 
-SOURCE_SHA256 = "24128aad2ee45eea7e6b63ebbd9992cdf25d0483a2cebefbfc13bc69079af1f2"
+PRODUCT_DIR = Path(__file__).resolve().parent
 SENSORS = {
     "flow_mean_l_min": ("FS1", 600),
     "pressure_mean_bar": ("PS1", 6000),
@@ -29,8 +29,9 @@ def cycle_means(archive: ZipFile, sensor: str, samples: int) -> list[float]:
 
 
 def prepare(source: Path, destination: Path) -> None:
+    expected = (PRODUCT_DIR / "source.sha256").read_text(encoding="ascii").strip()
     with source.open("rb") as stream:
-        if hashlib.file_digest(stream, "sha256").hexdigest() != SOURCE_SHA256:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != expected:
             raise ValueError("Unexpected SHA-256 for the UCI hydraulic systems archive")
         stream.seek(0)
         with ZipFile(stream) as archive:
@@ -57,7 +58,7 @@ def prepare(source: Path, destination: Path) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build the pump leak dataset from UCI 447")
     parser.add_argument("archive", type=Path)
-    parser.add_argument("--output-dir", type=Path, default=Path(__file__).resolve().parent)
+    parser.add_argument("--output-dir", type=Path, default=PRODUCT_DIR)
     args = parser.parse_args()
     prepare(args.archive, args.output_dir)
 

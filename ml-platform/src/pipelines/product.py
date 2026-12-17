@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 from typing import Literal, Self
 
@@ -17,6 +18,8 @@ class Evaluation(BaseModel):
     metric: str
     min_score: float = Field(le=1)
     min_improvement: float = Field(ge=0)
+    min_recall: float | None = Field(default=None, ge=0, le=1)
+    min_precision: float | None = Field(default=None, ge=0, le=1)
 
 
 class Product(BaseModel):
@@ -27,6 +30,7 @@ class Product(BaseModel):
     features: list[str] = Field(min_length=1)
     target: str = Field(min_length=1)
     task_type: Literal["classification", "regression"]
+    split: Literal["random", "chronological"] = "random"
     algorithm: str
     hyperparameters: dict[str, JsonValue] = Field(default_factory=dict)
     evaluation: Evaluation
@@ -96,7 +100,11 @@ def run_product(spec: Path, work_dir: Path) -> dict:
         str(source), str(root / product.name), product.target, "production", product.features
     )
     train_uri, test_uri = steps.split_dataset(
-        data["data_uri"], str(Path(data["data_uri"]).parent), product.target, product.task_type
+        data["data_uri"],
+        str(Path(data["data_uri"]).parent / product.split),
+        product.target,
+        product.task_type,
+        chronological=product.split == "chronological",
     )
     experiment = f"product-{product.name}"
     if mlflow.get_experiment_by_name(experiment) is None:
@@ -123,6 +131,8 @@ def run_product(spec: Path, work_dir: Path) -> dict:
         product.task_type,
         min_score=product.evaluation.min_score,
         min_improvement=product.evaluation.min_improvement,
+        min_recall=product.evaluation.min_recall,
+        min_precision=product.evaluation.min_precision,
         baseline_score=_baseline(product, train_uri, test_uri),
     )
     if not report["approved"]:
@@ -132,13 +142,21 @@ def run_product(spec: Path, work_dir: Path) -> dict:
         raise ValueError("The model must return one prediction per sample request")
     version = steps.register(model_uri, product.name)
     steps.check_alias(product.name, version)
-    return {
+    result = {
         "model": product.name,
         "version": version,
         "alias": "champion",
         "run_id": run_id,
+        "git_commit": os.environ.get("GIT_COMMIT", "unknown"),
+        "dataset_sha256": data["sha256"],
         "metric": report["primary_metric"],
         "score": report["metrics"][report["primary_metric"]],
         "baseline": report["baseline_score"],
+        "positive_recall": report["metrics"].get("positive_recall"),
+        "positive_precision": report["metrics"].get("positive_precision"),
         "predictions": predictions.tolist(),
     }
+    summary = root / product.name / f"{run_id}.tmp"
+    summary.write_text(json.dumps(result, allow_nan=False), encoding="utf-8")
+    summary.replace(summary.with_name("latest.json"))
+    return result

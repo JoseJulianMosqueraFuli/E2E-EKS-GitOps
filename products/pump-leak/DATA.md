@@ -1,8 +1,8 @@
 # Detección de fuga interna en una bomba hidráulica
 
 El modelo estima si hubo fuga interna en la bomba durante un ciclo de carga de 60 segundos.
-Necesita las lecturas del ciclo completo. El diagnóstico está limitado al ciclo recién
-terminado y carece de un horizonte de predicción de averías.
+Necesita las lecturas del ciclo completo. Con ellas se puede diagnosticar el ciclo recién
+terminado. Estimar cuándo aparecerá una avería futura requiere otra evaluación.
 
 ## Fuente y atribución
 
@@ -66,6 +66,10 @@ cmp products/pump-leak/cycles.csv "$out/cycles.csv"
 cmp products/pump-leak/requests.json "$out/requests.json"
 ```
 
-[prepare.py](prepare.py) verifica el SHA-256 del ZIP antes de leer los sensores. Solo usa
-la biblioteca estándar de Python. Al omitir `--output-dir`, regenera los dos archivos en
-`products/pump-leak/`.
+[prepare.py](prepare.py) compara el SHA-256 del ZIP con el valor versionado en
+[source.sha256](source.sha256). Si difieren, se detiene antes de leer los sensores o escribir
+los archivos. Ante una nueva versión del conjunto de datos, revisa su procedencia y sus
+cambios antes de actualizar la huella y regenerar el producto.
+
+El script solo usa la biblioteca estándar de Python. Al omitir `--output-dir`, regenera
+los dos archivos en `products/pump-leak/`.
