@@ -6,7 +6,7 @@ from pathlib import Path
 from statistics import fmean
 from zipfile import ZipFile
 
-SOURCE_SHA256 = "pending"
+SOURCE_SHA256 = "24128aad2ee45eea7e6b63ebbd9992cdf25d0483a2cebefbfc13bc69079af1f2"
 SENSORS = {
     "flow_mean_l_min": ("FS1", 600),
     "pressure_mean_bar": ("PS1", 6000),
