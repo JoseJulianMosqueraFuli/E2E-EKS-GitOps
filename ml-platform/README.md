@@ -1,7 +1,7 @@
 # ML platform
 
 Python components for training, inference, feature management, data validation and model monitoring.
-Supports Python 3.11–3.14; ML CI and container images use Python 3.14.10.
+Supports Python 3.11–3.14; ML CI and container images use Python 3.14.11.
 
 [Documentation index](../docs/README.md) · [Local walkthrough (Español)](../docs/quick-start-guide.md) · [ML development guide](../docs/ml-platform-guide.md)
 
@@ -48,7 +48,7 @@ version of each dependency, including Feast's Tenacity requirement.
 Pillow is pinned to 13.0.0 in the lock and the standalone MLflow server image to fix
 [CVE-2026-112403](https://github.com/python-pillow/Pillow/security/advisories/GHSA-8g5g-8vmr-9782).
 This security update requires Python 3.11 or newer. Training and monitoring images install the same
-locked dependency on Python 3.14.10.
+locked dependency on Python 3.14.11.
 MLflow models use the `skops` serialization format. Logging allows only the internal
 `sklearn.tree._tree.Tree` type needed by the models fitted in this process; arbitrary types discovered in
 external artifacts are not automatically trusted.
