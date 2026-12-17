@@ -107,6 +107,44 @@ def test_default_controller_bootstrap_omits_unconfigured_ingress():
     assert (controller / "ingress.yaml").is_file()
 
 
+def test_argocd_server_patch_replaces_upstream_configmap_references(tmp_path: Path) -> None:
+    controller = GITOPS / "infrastructure/controllers/argocd"
+    patch = controller / "argocd-server-patch.yaml"
+    (tmp_path / patch.name).write_text(patch.read_text())
+    (tmp_path / "kustomization.yaml").write_text(
+        yaml.safe_dump({"resources": ["server.yaml"], "patches": [{"path": patch.name}]})
+    )
+    (tmp_path / "server.yaml").write_text(
+        """apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: argocd-server
+spec:
+  template:
+    spec:
+      containers:
+        - name: argocd-server
+          env:
+            - name: ARGOCD_SERVER_INSECURE
+              valueFrom:
+                configMapKeyRef: {name: argocd-cmd-params-cm, key: server.insecure}
+            - name: ARGOCD_SERVER_ROOTPATH
+              valueFrom:
+                configMapKeyRef: {name: argocd-cmd-params-cm, key: server.rootpath}
+            - name: ARGOCD_SERVER_BASEHREF
+              valueFrom:
+                configMapKeyRef: {name: argocd-cmd-params-cm, key: server.basehref}
+"""
+    )
+    deployment, = build(tmp_path)
+    server = deployment["spec"]["template"]["spec"]["containers"][0]
+    env = {entry["name"]: entry for entry in server["env"]}
+    assert all(not ("value" in entry and "valueFrom" in entry) for entry in env.values())
+    assert env["ARGOCD_SERVER_INSECURE"]["value"] == "true"
+    assert env["ARGOCD_SERVER_ROOTPATH"]["value"] == "/argocd"
+    assert "valueFrom" in env["ARGOCD_SERVER_BASEHREF"]
+
+
 @pytest.fixture
 def fake_kubectl(tmp_path):
     executable = tmp_path / "kubectl"
