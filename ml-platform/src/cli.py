@@ -8,6 +8,7 @@ Provides commands for training, inference, validation, and sample data generatio
 import json
 import os
 from dataclasses import asdict
+from pathlib import Path
 
 import click
 
@@ -175,6 +176,21 @@ OUTPUTS_DIR_OPTION = click.option(
 @main.group("step")
 def step():
     """Single pipeline steps, one per container (used by Argo Workflows)."""
+
+
+@step.command("run-product", help="Train, evaluate and register a product in local MLflow.")
+@click.option("--spec", required=True, type=click.Path(exists=True, dir_okay=False, path_type=Path))
+@click.option("--work-dir", required=True, type=click.Path(file_okay=False, path_type=Path))
+def step_run_product_cmd(spec: Path, work_dir: Path) -> None:
+    import yaml
+
+    from src.pipelines.product import run_product
+
+    try:
+        result = run_product(spec, work_dir)
+    except (ValueError, yaml.YAMLError) as error:
+        raise click.ClickException(str(error)) from error
+    click.echo(json.dumps(result))
 
 
 @step.command("split")

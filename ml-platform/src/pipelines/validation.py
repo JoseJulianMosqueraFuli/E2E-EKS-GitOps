@@ -20,12 +20,22 @@ class DeploymentRejected(Exception):
     """The endpoint answered, but refused the validation request."""
 
 
-def validate_data(source: str, destination: str, target: str, suite: str) -> Dict:
+def validate_data(
+    source: str,
+    destination: str,
+    target: str,
+    suite: str,
+    features: Optional[List[str]] = None,
+) -> Dict:
     if suite not in ("default", "production"):
         raise ValueError("Unknown validation suite")
     frame = read_table(source)
     if frame.empty or target not in frame or len(frame.columns) < 2:
         raise ValueError("Data must contain rows, features and the target column")
+    if features is not None:
+        if set(frame.columns) != {*features, target}:
+            raise ValueError("Dataset columns must match the declared features and target")
+        frame = frame[[*features, target]]
     if frame[target].isna().any():
         raise ValueError("Target values cannot be missing")
     threshold = 0.01 if suite == "production" else 0.05

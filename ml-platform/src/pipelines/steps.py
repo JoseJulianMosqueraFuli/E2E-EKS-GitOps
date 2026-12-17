@@ -271,6 +271,7 @@ def evaluate(
     min_score: float = 0.0,
     min_improvement: float = 0.0,
     alias: str = "champion",
+    baseline_score: Optional[float] = None,
 ) -> Dict[str, Any]:
     """
     Evaluate a candidate on held-out data and decide whether it can be promoted.
@@ -289,9 +290,15 @@ def evaluate(
 
     reasons = []
     approved = True
-    if score < min_score:
+    if not np.isfinite(score):
+        approved = False
+        reasons.append(f"{primary} must be finite")
+    elif score < min_score:
         approved = False
         reasons.append(f"{primary}={score:.4f} below min_score={min_score}")
+    if baseline_score is not None and (not np.isfinite(baseline_score) or score <= baseline_score):
+        approved = False
+        reasons.append(f"{primary}={score:.4f} does not beat baseline={baseline_score:.4f}")
 
     champion_report = None
     champion = _champion(model_name, alias)
@@ -316,6 +323,8 @@ def evaluate(
         "reasons": reasons,
         "test_data": test_uri,
     }
+    if baseline_score is not None:
+        report["baseline_score"] = baseline_score
 
     if model_uri.startswith("runs:/"):
         run_id = model_uri.split("/")[1]
