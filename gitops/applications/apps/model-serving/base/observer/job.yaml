@@ -1,0 +1,48 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: pump-observer
+  labels:
+    app.kubernetes.io/name: pump-observer
+    app.kubernetes.io/part-of: mlops-platform
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 90
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: pump-observer
+    spec:
+      serviceAccountName: pump-observer
+      automountServiceAccountToken: true
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: observer
+          image: mlops-platform:0.1.5
+          command: ["python", "-m", "scripts.factory.observe"]
+          args: ["--context", "in-cluster"]
+          workingDir: /tmp
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 25m
+              memory: 64Mi
+            limits:
+              cpu: 250m
+              memory: 128Mi
+          volumeMounts:
+            - name: code
+              mountPath: /tmp/scripts/factory
+              readOnly: true
+      volumes:
+        - name: code
+          configMap:
+            name: pump-observer-code

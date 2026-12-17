@@ -11,6 +11,8 @@
 /gitops/tests/ @JoseJulianMosqueraFuli
 /ml-platform/tests/ @JoseJulianMosqueraFuli
 /ml-platform/src/pipelines/ @JoseJulianMosqueraFuli
+/ml-platform/src/data/ @JoseJulianMosqueraFuli
+/ml-platform/src/models/ @JoseJulianMosqueraFuli
 /products/ @JoseJulianMosqueraFuli
 /scripts/e2e/ @JoseJulianMosqueraFuli
 /scripts/factory/ @JoseJulianMosqueraFuli

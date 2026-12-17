@@ -47,9 +47,7 @@ def _cycle_means(readings: dict) -> dict[str, float]:
     return means
 
 
-def inspect_pump(
-    url: str, asset: str, readings: dict, observed_at: str | None, demo: bool
-) -> dict:
+def inspect_pump(url: str, asset: str, readings: dict, observed_at: str | None, demo: bool) -> dict:
     if not isinstance(asset, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", asset):
         raise ValueError("Invalid asset identifier")
     if not isinstance(url, str) or re.search(r"[\s\\?#]", url):

@@ -90,8 +90,9 @@ def _training(latest: dict, facts: list[str], refs: dict, missing: list[str]) ->
 
 
 def report(reading: dict | None, github: dict | None, cluster: dict | None) -> dict:
-    facts, missing, differences = [], [], []
-    refs, versions = {}, {}
+    facts: list[str] = []
+    refs: dict = {}
+    missing, differences, versions = [], [], {}
     risk = "sin_lectura"
     if reading:
         risk = _inspection(reading, facts, refs)
@@ -111,14 +112,17 @@ def report(reading: dict | None, github: dict | None, cluster: dict | None) -> d
         issue, pr = github["issue"], github["pr"]
         refs.update(repo=github["repo"], issue=issue["number"], pr=pr["number"])
         refs.update(head_sha=pr["head_sha"], merge_commit_sha=pr["merge_commit_sha"])
-        refs["ejecuciones"] = [run["id"] for run in github["runs"]]
+        refs["ejecuciones"] = [
+            {"id": run["id"], "estado": run["status"], "resultado": run["conclusion"]}
+            for run in github["runs"]
+        ]
         states = {"open": "abierto", "closed": "cerrado", None: "sin confirmar"}
         change = "integrado" if pr["merged"] else states[pr["state"]]
         facts.append(f"GitHub muestra el issue {states[issue['state']]} y el PR {change}.")
         outcomes = Counter(run["conclusion"] or run["status"] for run in github["runs"])
         if outcomes:
-            counts = ", ".join(f"{n} {state}" for state, n in sorted(outcomes.items()))
-            facts.append(f"GitHub Actions para el SHA de cabecera del PR registró {counts}.")
+            counts = ", ".join(f"{state} ({n})" for state, n in sorted(outcomes.items()))
+            facts.append(f"GitHub Actions registró {counts} para el SHA de cabecera del PR.")
         for item in github["unavailable"]:
             missing.append(f"Datos incompletos de GitHub para {item}.")
         missing.append("La selección manual del issue y del PR no prueba su vinculación.")
@@ -133,7 +137,8 @@ def report(reading: dict | None, github: dict | None, cluster: dict | None) -> d
         facts.append(
             f"KServe muestra Ready={service['ready'] or 'desconocido'} y versión anotada "
             f"{service['model_version'] or 'desconocida'}. Argo CD informa "
-            f"{app['sync'] or 'sin sincronización conocida'} y {app['health'] or 'salud desconocida'}."
+            f"{app['sync'] or 'sin sincronización conocida'} y "
+            f"{app['health'] or 'salud desconocida'}."
         )
         for item in cluster["unavailable"]:
             missing.append(f"Datos incompletos de Kubernetes para {item}.")
@@ -180,6 +185,10 @@ def main(argv: list[str] | None = None) -> int:
     github_args = (args.repo, args.issue, args.pr)
     if github_args.count(None) not in (0, 3):
         parser.error("Indica --repo, --issue y --pr juntos.")
+    if args.ask is not None:
+        for name in ("GH_TOKEN", "GITHUB_TOKEN", "ANTHROPIC_API_KEY"):
+            if os.environ.get(name) and os.environ[name] in args.ask:
+                parser.error("La pregunta contiene credenciales.")
     try:
         reading = _load(args.reading) if args.reading else None
         github = collect.github_evidence(*github_args) if args.repo is not None else None
@@ -190,10 +199,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.ask is not None:
         question = args.ask
         if reading:
-            question = question.replace(reading["asset"], "el activo")
-        for name in ("GH_TOKEN", "GITHUB_TOKEN", "ANTHROPIC_API_KEY"):
-            if os.environ.get(name) and os.environ[name] in question:
-                parser.error("La pregunta contiene credenciales.")
+            question = re.sub(re.escape(reading["asset"]), "el activo", question, flags=re.I)
         fields = ("estado_riesgo", "hechos", "faltantes", "divergencias")
         try:
             result["explicacion"] = agent.explain(question, {k: result[k] for k in fields})

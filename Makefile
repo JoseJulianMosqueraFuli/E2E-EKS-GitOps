@@ -67,7 +67,7 @@ test-unit: ## Run unit tests only (faster)
 	@echo "Running unit tests..."
 	cd ml-platform && $(ML_PYTHON) -m pytest tests/ -v
 
-.PHONY: run-model serve-model test-products observe
+.PHONY: run-model serve-model test-products observe inspect-demo
 run-model:
 	@cd ml-platform && GIT_COMMIT=$$(git rev-parse HEAD) $(ML_PYTHON) -m src.cli step run-product \
 		--spec "../products/$$NAME/model.yaml" --work-dir .cache/products
@@ -82,6 +82,11 @@ test-products:
 
 observe:
 	@python3 -m scripts.factory.observe
+
+inspect-demo:
+	@cd ml-platform && $(ML_PYTHON) -m src.cli step inspect-pump --asset DEMO-01 \
+		--input ../products/pump-leak/requests.json --demo-index 1 --output .cache/products/demo.json
+	@python3 -m scripts.factory.observe --reading ml-platform/.cache/products/demo.json
 
 test-integration: ## Run integration tests
 	@echo "Running integration tests..."

@@ -193,6 +193,28 @@ def step_run_product_cmd(spec: Path, work_dir: Path) -> None:
     click.echo(json.dumps(result))
 
 
+@step.command("inspect-pump", help="Check one pump cycle against the served model.")
+@click.option("--url", default="http://127.0.0.1:8080/invocations", show_default=True)
+@click.option("--asset", required=True)
+@click.option("--input", "source", required=True, type=click.File("r"))
+@click.option("--observed-at", help="ISO timestamp including the UTC offset for a real cycle")
+@click.option("--demo-index", type=click.IntRange(min=0), help="Replay a historical list entry")
+@click.option("--output", type=click.File("w", atomic=True), default="-")
+def step_inspect_pump_cmd(url, asset, source, observed_at, demo_index, output):
+    from src.pipelines.inspection import inspect_pump
+
+    try:
+        data = json.load(source)
+        if demo_index is not None:
+            if observed_at or not isinstance(data, list) or demo_index >= len(data):
+                raise ValueError("Select a valid demo record without an observation timestamp")
+            data = data[demo_index]
+        result = inspect_pump(url, asset, data, observed_at, demo_index is not None)
+    except ValueError as error:
+        raise click.ClickException(str(error)) from error
+    click.echo(json.dumps(result), file=output)
+
+
 @step.command("split")
 @click.option("--input", "input_uri", required=True, help="Raw data URI (.csv/.parquet)")
 @click.option("--output", "output_prefix", required=True, help="Output prefix URI")

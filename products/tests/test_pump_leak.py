@@ -15,6 +15,17 @@ ROOT = Path(__file__).resolve().parents[2]
 PUMP = ROOT / "products" / "pump-leak"
 
 
+def test_maintenance_contract() -> None:
+    spec = yaml.safe_load((PUMP / "model.yaml").read_text())
+    assert spec["split"] == "chronological"
+    assert spec["dataset"] == "cycles.csv"
+    assert spec["sample_requests"] == "requests.json"
+    assert spec["target"] == "pump_leak"
+    assert spec["evaluation"]["metric"] == "f1_score"
+    for key in ("min_score", "min_recall", "min_precision"):
+        assert spec["evaluation"][key] >= 0.90
+
+
 def _run_product(spec: Path, work_dir: Path) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [

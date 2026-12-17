@@ -1,9 +1,13 @@
 import json
 import os
 import re
+import ssl
 import subprocess
 from contextlib import closing
 from http.client import HTTPException, HTTPSConnection
+from pathlib import Path
+
+SERVICE_ACCOUNT = Path("/var/run/secrets/kubernetes.io/serviceaccount")
 
 RUN_STATES = ("requested", "waiting", "pending", "queued", "in_progress", "completed")
 CONCLUSIONS = (
@@ -138,11 +142,37 @@ def _resource(context: str, resource: str, name: str, namespace: str) -> dict:
     return data if isinstance(data, dict) else {}
 
 
+def _in_cluster_service() -> dict:
+    path = "/apis/serving.kserve.io/v1beta1/namespaces/models/inferenceservices/pump-leak"
+    try:
+        token = (SERVICE_ACCOUNT / "token").read_text(encoding="ascii").strip()
+        if not token or not token.isprintable() or " " in token:
+            return {}
+        tls = ssl.create_default_context(cafile=str(SERVICE_ACCOUNT / "ca.crt"))
+        headers = {"Accept": "application/json", "Authorization": f"Bearer {token}"}
+        with closing(HTTPSConnection("kubernetes.default.svc", timeout=10, context=tls)) as conn:
+            conn.request("GET", path, headers=headers)
+            response = conn.getresponse()
+            if response.status != 200:
+                return {}
+            raw = response.read(2_000_001)
+            if len(raw) > 2_000_000:
+                return {}
+            data = json.loads(raw)
+    except (OSError, HTTPException, ValueError, RecursionError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 def cluster_evidence(context: str) -> dict:
     if not isinstance(context, str) or not re.fullmatch(r"[\w][\w.:/@+-]{0,511}", context):
         raise ValueError("An explicit Kubernetes context is required")
-    service = _resource(context, "inferenceservices.serving.kserve.io", "pump-leak", "models")
-    app = _resource(context, "applications.argoproj.io", "model-serving-dev", "argocd")
+    if context == "in-cluster":
+        service = _in_cluster_service()
+        app = {}
+    else:
+        service = _resource(context, "inferenceservices.serving.kserve.io", "pump-leak", "models")
+        app = _resource(context, "applications.argoproj.io", "model-serving-dev", "argocd")
     conditions = _get(service, "status", "conditions")
     ready = None
     if isinstance(conditions, list):

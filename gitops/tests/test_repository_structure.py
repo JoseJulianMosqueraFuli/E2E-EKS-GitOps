@@ -451,12 +451,15 @@ class TestArgocdConfigurations:
         
         for project_file in projects_path.glob("*.yaml"):
             data = load_yaml_file(project_file)
-            if data:
-                # Check for AppProject or Application kind
-                kind = data.get('kind', '')
-                valid_kinds = {'AppProject', 'Application', 'ApplicationSet', 'HelmRepository'}
-                assert kind in valid_kinds, \
-                    f"Invalid kind in {project_file.name}: {kind}"
+            assert data, f"Empty project file: {project_file.name}"
+            if project_file.name == "kustomization.yaml":
+                assert data["apiVersion"] == "kustomize.config.k8s.io/v1beta1"
+                assert data["kind"] == "Kustomization"
+                assert data["resources"] == ["mlops-core.yaml", "mlops-applicationset.yaml"]
+                continue
+            kind = data.get("kind")
+            valid_kinds = {"AppProject", "Application", "ApplicationSet", "HelmRepository"}
+            assert kind in valid_kinds, f"Invalid kind in {project_file.name}: {kind}"
 
 
 class TestSecurityConfigurations:

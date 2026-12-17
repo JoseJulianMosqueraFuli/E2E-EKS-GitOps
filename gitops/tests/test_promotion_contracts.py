@@ -3,7 +3,7 @@ from urllib.parse import urlparse
 
 import pytest
 
-from test_model_serving import by_name, render, templates_of
+from .test_model_serving import by_name, render, templates_of
 
 ROOT = Path(__file__).resolve().parents[2]
 APPS = ROOT / "gitops/applications/apps"

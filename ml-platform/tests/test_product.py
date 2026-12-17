@@ -10,6 +10,17 @@ from src.pipelines import steps, validation
 from src.pipelines.product import Product, run_product
 
 
+def test_chronological_holdout_keeps_the_last_cycles(tmp_path: Path) -> None:
+    source = tmp_path / "cycles.csv"
+    frame = pd.DataFrame({"cycle": range(21), "leak": [0, 1] * 10 + [0]})
+    frame.to_csv(source, index=False)
+    train, test = steps.split_dataset(
+        str(source), str(tmp_path), "leak", "classification", chronological=True
+    )
+    assert steps.read_table(train)["cycle"].tolist() == list(range(16))
+    assert steps.read_table(test)["cycle"].tolist() == list(range(16, 21))
+
+
 @pytest.fixture
 def spec() -> dict:
     return {

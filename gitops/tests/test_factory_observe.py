@@ -154,6 +154,30 @@ def test_missing_or_unknown_revisions_are_never_treated_as_differences(
     assert any("Kubernetes" in item for item in result["faltantes"])
 
 
+def test_inspection_survives_missing_local_summary_and_partial_evidence(
+    sources: Mock,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(observe, "LATEST", tmp_path / "absent.json")
+    sources.github.return_value.update(runs=[], unavailable=["runs"])
+    assert observe.main([*_reading(tmp_path, version="2"), *REMOTE]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["estado_riesgo"] == "indicios_para_revision"
+    assert result["referencias_locales"]["versiones"] == {"lectura": "2", "KServe": "3"}
+    assert len(result["divergencias"]) == 1
+    assert any("MLflow" in item for item in result["faltantes"])
+    assert any("runs" in item for item in result["faltantes"])
+
+
+def test_invalid_local_metrics_fail_before_explanation(sources: Mock) -> None:
+    observe.LATEST.write_text(json.dumps({**LATEST, "positive_precision": float("nan")}))
+    with pytest.raises(SystemExit):
+        observe.main(["--ask", "¿Cuál es la precisión?"])
+    sources.explain.assert_not_called()
+
+
 @pytest.mark.parametrize(
     "invalid",
     [
