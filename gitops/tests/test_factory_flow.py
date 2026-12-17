@@ -158,3 +158,13 @@ def test_reviewer_uses_the_same_revisions_for_both_diffs(root: Path, review: tup
         command = call.args[0]
         assert command[-1] == "a" * 40 + "..." + "b" * 40
         assert {"--no-ext-diff", "--no-textconv", "--no-renames"} <= set(command)
+
+
+@pytest.mark.parametrize(
+    "change", [{"state": "closed"}, {"labels": []}, {"body": "Changed"}, {"number": 2}]
+)
+def test_publication_rechecks_issue(change: dict) -> None:
+    issue = {"number": 1, "state": "open", "body": BODY, "labels": [{"name": "factory:build"}]}
+    flow.check_authorization(issue, issue)
+    with pytest.raises(ValueError, match="authorization"):
+        flow.check_authorization(issue, {**issue, **change})

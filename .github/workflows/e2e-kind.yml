@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
     paths:
+      - "products/**"
       - "ml-platform/**"
       - "gitops/applications/apps/argo-workflows/**"
       - "gitops/applications/apps/mlflow/**"
@@ -22,6 +23,7 @@ on:
   pull_request:
     branches: [main, staging]
     paths:
+      - "products/**"
       - "ml-platform/**"
       - "gitops/applications/apps/argo-workflows/**"
       - "gitops/applications/apps/mlflow/**"

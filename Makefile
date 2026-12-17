@@ -27,7 +27,7 @@ help: ## Show this help message
 	@echo ''
 	@echo 'MLOps Targets:'
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z_-]+:.*?## / {printf "  %-20s %s\n", $$1, $$2}' $(MAKEFILE_LIST) | grep -E "mlops-"
-	@echo "  run-model, serve-model, test-products, observe  Local model and evidence (NAME=$(NAME))"
+	@echo "  run-model, serve-model, test-products, inspect-demo, observe  Local model and evidence"
 	@echo ''
 	@echo 'CI/CD Targets:'
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z_-]+:.*?## / {printf "  %-20s %s\n", $$1, $$2}' $(MAKEFILE_LIST) | grep -E "(setup-|validate-)"
@@ -65,7 +65,7 @@ test-terraform-plan: validate-terraform ## Compatibility alias for validation on
 
 test-unit: ## Run unit tests only (faster)
 	@echo "Running unit tests..."
-	cd ml-platform && $(ML_PYTHON) -m pytest tests/ -v
+	cd ml-platform && MPLBACKEND=Agg $(ML_PYTHON) -m pytest tests/ -v
 
 .PHONY: run-model serve-model test-products observe inspect-demo
 run-model:

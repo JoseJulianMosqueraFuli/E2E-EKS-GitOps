@@ -268,6 +268,7 @@ This document lists all **CRITICAL** and **HIGH** severity findings identified d
 - **Issue**: Multiple test/lint steps used `|| true`, causing pipelines to pass even when tests failed.
 - **Impact**: Broken code could be merged unnoticed.
 - **Fix**: Commit `c50a12f` removed `|| true` from the test and lint commands of every provider.
+- The [workflow integrity check](../../scripts/factory/check_gates.py) also rejects shell fallbacks that hide errors, nonblocking jobs or steps and unpaired nonblocking Trivy reports. Required checks and code owner enforcement remain pending in [#105](backlog.md#fábrica-de-software-y-mantenimiento).
 - **Status**: ✅ Fixed 2026-10-01. Verified 2026-11-07: no `|| true`, `continue-on-error`, or soft-fail options remain on test/lint steps in `.github/workflows/`.
 - **Owner**: DevOps Team
 

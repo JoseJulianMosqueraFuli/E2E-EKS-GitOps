@@ -27,11 +27,16 @@ jobs:
         with:
           path: candidate
           persist-credentials: false
-      - run: python3 -I -m pip install PyYAML==6.0.3
-      - run: python3 -I trusted/scripts/factory/check_gates.py --root candidate
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -I -m pip install PyYAML==6.0.3
+      - name: Check candidate workflows with the base policy
+        run: python -I trusted/scripts/factory/check_gates.py --root candidate
 
   review:
     name: Factory / ${{ matrix.role }}
+    needs: gates
     if: >-
       vars.FACTORY_ENABLED == 'true' &&
       github.event.pull_request.head.repo.full_name == github.repository &&

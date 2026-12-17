@@ -147,3 +147,74 @@ def test_cluster_requires_explicit_context(kubectl: Mock, context: str) -> None:
     with pytest.raises(ValueError):
         collect.cluster_evidence(context)
     kubectl.assert_not_called()
+
+
+@pytest.fixture
+def service_account(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Mock:
+    monkeypatch.setattr(collect, "SERVICE_ACCOUNT", tmp_path)
+    (tmp_path / "token").write_text("offline-test-only\n", encoding="ascii")
+    tls = Mock()
+    monkeypatch.setattr(collect.ssl, "create_default_context", tls)
+    return tls
+
+
+def test_in_cluster_only_reads_the_named_service_with_mounted_credentials(
+    api: Mock, kubectl: Mock, service_account: Mock, tmp_path: Path
+) -> None:
+    api.getresponse.return_value.read.return_value = json.dumps(SERVICE).encode()
+    evidence = collect.cluster_evidence("in-cluster")
+    service_account.assert_called_once_with(cafile=str(tmp_path / "ca.crt"))
+    collect.HTTPSConnection.assert_called_once_with(
+        "kubernetes.default.svc", timeout=10, context=service_account.return_value
+    )
+    api.request.assert_called_once_with(
+        "GET",
+        "/apis/serving.kserve.io/v1beta1/namespaces/models/inferenceservices/pump-leak",
+        headers={"Accept": "application/json", "Authorization": "Bearer offline-test-only"},
+    )
+    api.close.assert_called_once()
+    kubectl.assert_not_called()
+    assert evidence == {
+        "inference_service": {"ready": "True", "model_version": "3"},
+        "application": {"sync": None, "health": None, "revision": None},
+        "unavailable": ["application"],
+    }
+
+
+@pytest.mark.parametrize("status", [302, 401, 403, 404, 503])
+def test_in_cluster_never_follows_redirects_or_exposes_error_responses(
+    service_account: Mock, api: Mock, kubectl: Mock, status: int
+) -> None:
+    api.getresponse.return_value.status = status
+    evidence = collect.cluster_evidence("in-cluster")
+    assert evidence["unavailable"] == ["inference_service", "application"]
+    assert evidence["inference_service"] == {"ready": None, "model_version": None}
+    assert api.request.call_count == 1
+    api.getresponse.return_value.read.assert_not_called()
+    kubectl.assert_not_called()
+
+
+@pytest.mark.parametrize("failure", ["token", "ca", "timeout", "malformed"])
+def test_in_cluster_errors_never_expose_the_token_or_fall_back_to_kubectl(
+    tmp_path: Path,
+    service_account: Mock,
+    api: Mock,
+    kubectl: Mock,
+    capsys: pytest.CaptureFixture[str],
+    failure: str,
+) -> None:
+    if failure == "token":
+        (tmp_path / "token").write_text("", encoding="ascii")
+    elif failure == "ca":
+        service_account.side_effect = OSError("offline-test-only")
+    elif failure == "timeout":
+        api.request.side_effect = TimeoutError("offline-test-only")
+    else:
+        api.getresponse.return_value.read.return_value = b"offline-test-only"
+    evidence = collect.cluster_evidence("in-cluster")
+    assert evidence["unavailable"] == ["inference_service", "application"]
+    captured = capsys.readouterr()
+    assert "offline-test-only" not in json.dumps(evidence) + captured.out + captured.err
+    if failure in ("token", "ca"):
+        api.request.assert_not_called()
+    kubectl.assert_not_called()

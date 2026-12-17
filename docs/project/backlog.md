@@ -245,7 +245,7 @@ Los estados por ID y la evidencia de la revision sustituyen los antiguos totales
 | 80 | El CronJob de drift y Evidently apuntan a `prometheus-pushgateway.monitoring:9091`, pero no existe un despliegue/Service de Pushgateway en los manifiestos. Definir la ruta de ingestion, desplegar sus dependencias y verificar que Prometheus recibe las metricas | `gitops/applications/apps/monitoring/base/drift-cronjob.yaml`, `gitops/applications/apps/monitoring/base/evidently-monitoring.yaml` |
 | 81 | Prometheus `v2.48.0` y Grafana `10.2.2` siguen declarados en la base; la correccion de desincronizacion #16/#17 no actualizo esas versiones. Revisar soporte, compatibilidad y migraciones, y actualizar con versiones exactas antes del despliegue | `gitops/applications/apps/monitoring/base/prometheus-statefulset.yaml`, `gitops/applications/apps/monitoring/base/grafana-deployment.yaml` |
 
-### CI/CD (5)
+### CI/CD
 
 | # | Issue | Archivo(s) |
 |---|-------|------------|
@@ -270,6 +270,13 @@ Los estados por ID y la evidencia de la revision sustituyen los antiguos totales
 | 98 | `make dev-lint` falla: `mypy==1.5.1` con `python_version = "3.11"` aborta en los stubs de numpy 2 (`Type statement is only supported in Python 3.12 and greater`). El CI de ML no ejecuta mypy ni isort, aunque `make validate-python` incluye isort. Actualizar mypy, alinear `python_version` y llamar a los targets de `make` desde CI | `ml-platform/pyproject.toml`, `.github/workflows/ci.yml` |
 
 ---
+
+### Fábrica de software y mantenimiento
+
+| # | Pendiente | Evidencia de cierre |
+|---|---|---|
+| 105 | Activar el primer ciclo de la [fábrica](../software-factory.md) con entornos protegidos y controles de rama. El constructor y tres revisores tienen pruebas con respuestas simuladas. | Issue autorizado, pruebas verificadas en Actions, PR en borrador, bloqueo de una propuesta fuera de alcance y aprobación humana. Comprobar la protección efectiva de CODEOWNERS. |
+| 106 | Validar [pump-leak](../../products/README.md) en dev tras #52. El producto y la inspección funcionan localmente. El Job de observación es opcional. | Registrar en MLflow del entorno, servir por KServe, contrastar versión, señal y estado de Argo CD. Validar fallos omitidos y falsas alarmas con datos de planta antes de promover a staging y producción. |
 
 ## LOW (27)
 

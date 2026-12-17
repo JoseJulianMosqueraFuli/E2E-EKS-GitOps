@@ -88,14 +88,25 @@ def fingerprint(body: str) -> str:
     return hashlib.sha256(body.encode()).hexdigest()[:20]
 
 
+def check_authorization(issue: dict, current: dict) -> None:
+    if (
+        current["number"] != issue["number"]
+        or current["state"] != "open"
+        or current["body"] != issue["body"]
+        or "factory:build" not in {label["name"] for label in current["labels"]}
+    ):
+        raise ValueError("Issue changed or build authorization was withdrawn")
+
+
 def review_context(root: Path, event: dict) -> dict:
     pr = event["pull_request"]
     head = pr["head"]
     branch = re.fullmatch(r"factory/(\d+)-(\d+)-([a-f0-9]{20})", head["ref"])
     if not branch or head["repo"]["full_name"] != os.environ["GITHUB_REPOSITORY"]:
         raise ValueError("Expected an internal factory branch")
-    body = json.loads(Path(os.environ["FACTORY_ISSUE"]).read_text())["body"]
-    if fingerprint(body) != branch[3]:
+    issue = json.loads(Path(os.environ["FACTORY_ISSUE"]).read_text())
+    body = issue["body"]
+    if str(issue["number"]) != branch[1] or fingerprint(body) != branch[3]:
         raise ValueError("The issue changed after authorization")
     spec = parse_spec(body)
     base, commit = pr["base"]["sha"], head["sha"]
@@ -112,7 +123,9 @@ def review_context(root: Path, event: dict) -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("action", choices=["propose", "materialize", *agent.REVIEWERS])
+    parser.add_argument(
+        "action", choices=["propose", "materialize", "prepare-publication", *agent.REVIEWERS]
+    )
     action = parser.parse_args().action
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     root = Path.cwd()
@@ -129,10 +142,13 @@ def main() -> None:
     if action == "propose":
         edits = agent.propose(context(root, spec))
         payload = base64.b64encode(json.dumps(edits, ensure_ascii=False).encode()).decode()
-        branch = f"factory/{int(issue['number'])}-{int(os.environ['GITHUB_RUN_ID'])}-{fingerprint(body)}"
+        run = int(os.environ["GITHUB_RUN_ID"])
+        branch = f"factory/{int(issue['number'])}-{run}-{fingerprint(body)}"
         with Path(os.environ["GITHUB_OUTPUT"]).open("a") as output:
             output.write(f"proposal={payload}\nbranch={branch}\n")
     else:
+        if action == "prepare-publication":
+            check_authorization(issue, json.loads(Path(os.environ["FACTORY_ISSUE"]).read_text()))
         edits = json.loads(base64.b64decode(os.environ["PROPOSAL"], validate=True))
         materialize(root, spec, edits)
 

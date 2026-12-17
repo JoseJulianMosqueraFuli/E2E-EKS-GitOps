@@ -28,12 +28,14 @@ End-to-end MLOps platform on Amazon EKS: Terraform infra → EKS cluster → Git
 | `gitops/scripts/` & `gitops/tests/` | GitOps automation + Hypothesis property tests |
 | `ml-platform/src/` | Python ML code (models, data, pipelines, cli, monitoring, features) |
 | `ml-platform/tests/` | Unit + integration tests (pytest) |
+| `products/` | Declarative ML products, reference requests and independent acceptance tests |
 | `ml-platform/feature_repo/` | Feast feature repo (local backend) |
 | `ml-platform/Dockerfile`, `Dockerfile.mlflow-server` | `mlops-platform` image (pipeline steps) and MLflow server image |
 | `ci-cd/future/` | Inactive GitLab CI, CircleCI and Jenkins configurations (not run; see its README) |
 | `scripts/` | Top-level automation (`setup-mlops-stack.sh`, `bootstrap-terraform-backend.sh`) |
 | `scripts/e2e/` | kind smoke and bootstrap rehearsal (CI only) |
-| `.github/workflows/` | Only active CI/CD: `ci.yml`, `ml-platform-image.yml`, `e2e-kind.yml`, `e2e-kind-bootstrap.yml`, `terraform-plan.yml`, `publish-ecr.yml`, `environment-promotion.yml` |
+| `scripts/factory/` | Issue and patch validation, agent adapters, read-only evidence and workflow policy |
+| `.github/workflows/` | Only active CI/CD. Includes `ci.yml`, `ml-platform-image.yml`, both kind workflows, `terraform-plan.yml`, `publish-ecr.yml`, `environment-promotion.yml`, `factory-build.yml` and `factory-review.yml` |
 | `docs/` | Project documentation (`docs/README.md` is the hub) |
 | `docs/architecture/` | Platform architecture and implementation overview |
 | `docs/project/` | Canonical backlog and CRITICAL/HIGH findings |
@@ -48,6 +50,7 @@ End-to-end MLOps platform on Amazon EKS: Terraform infra → EKS cluster → Git
 - **Resilience and recovery proposal**: [`docs/proposals/resilience-recovery.md`](docs/proposals/resilience-recovery.md).
 - **GitOps manifests**: `gitops/applications/apps/<app>/base/` is canonical. `k8s/mlops-stack/<app>/kustomization.yaml` should point to it (ref-bound, not duplicated; argo-workflows and mlflow point to the `dev` overlay so the AWS placeholders are resolved).
 - **Documentation hub**: `docs/README.md`.
+- [Software factory](docs/software-factory.md) documents the issue contract, agent permissions and human approvals. Run `make test-products` for the [maintenance model](products/README.md). Factory agents must never merge, apply infrastructure, use `EXECUTE=1` or send customer messages.
 - **Image tags**: pin to semantic versions or SHAs. Gatekeeper declares a no-`:latest` constraint for production namespaces; it is enforced only after the controller is installed (#79).
 
 ## Documentation placement

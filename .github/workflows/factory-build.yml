@@ -18,7 +18,8 @@ jobs:
       github.event.label.name == 'factory:build' &&
       github.event.issue.state == 'open' &&
       github.event.sender.login == github.repository_owner &&
-      github.actor == github.repository_owner
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner
     runs-on: ubuntu-latest
     environment: factory-builder
     timeout-minutes: 5
@@ -65,18 +66,26 @@ jobs:
 
   publish:
     needs: [propose, verify]
+    if: github.triggering_actor == github.repository_owner
     runs-on: ubuntu-latest
     timeout-minutes: 5
     environment: factory-publisher
+    permissions:
+      contents: read
+      issues: read
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
       - name: Reconstruct only the verified proposal in a fresh checkout
         env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ github.event.issue.number }}
+          FACTORY_ISSUE: ${{ runner.temp }}/spec.json
           PROPOSAL: ${{ needs.propose.outputs.proposal }}
         run: |
-          python3 -m scripts.factory.flow materialize
+          gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE" > "$FACTORY_ISSUE"
+          python3 -m scripts.factory.flow prepare-publication
           git add -- products/pump-leak/model.yaml ml-platform/src/models ml-platform/src/data
           git diff --cached --check
       - id: app

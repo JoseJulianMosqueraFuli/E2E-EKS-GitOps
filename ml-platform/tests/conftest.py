@@ -78,7 +78,21 @@ def cleanup_mlflow():
 @pytest.fixture
 def mock_mlflow_tracking_uri(monkeypatch):
     """Set a temporary MLflow tracking URI to avoid polluting the local filesystem."""
+    import mlflow
+
+    previous_tracking = mlflow.get_tracking_uri()
+    previous_registry = mlflow.get_registry_uri()
     with tempfile.TemporaryDirectory() as tmpdir:
         uri = f"sqlite:///{tmpdir}/mlflow.db"
         monkeypatch.setenv("MLFLOW_TRACKING_URI", uri)
-        yield uri
+        monkeypatch.setenv("MLFLOW_REGISTRY_URI", uri)
+        mlflow.set_tracking_uri(uri)
+        mlflow.set_registry_uri(uri)
+        try:
+            yield uri
+        finally:
+            mlflow.end_run()
+            mlflow.set_tracking_uri(previous_tracking)
+            mlflow.set_registry_uri(
+                None if previous_registry == previous_tracking else previous_registry
+            )
