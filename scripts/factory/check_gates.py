@@ -23,7 +23,7 @@ def _masks_failure(command: str) -> bool:
     tokens.whitespace_split = True
     previous = ""
     for token in tokens:
-        if previous.endswith("||") and token == "true":
+        if previous.lstrip(")") == "||" and token == "true":
             return True
         previous = token
     return False
@@ -106,8 +106,8 @@ def main() -> int:
     except OSError as error:
         logging.error("Cannot read workflows: %s", error)
         return 1
-    for error in errors:
-        logging.error("%s", error)
+    for message in errors:
+        logging.error("%s", message)
     if errors:
         return 1
     logging.info("Workflow gate checks passed")

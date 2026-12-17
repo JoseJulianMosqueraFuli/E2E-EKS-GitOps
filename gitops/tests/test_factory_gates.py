@@ -57,7 +57,11 @@ def test_ignores_documentation_comments_expressions_and_literal_text(tmp_path: P
                 "name": "Never add || true",
                 "if": "${{ inputs.test || true }}",
                 "continue-on-error": "false",
-                "run": "echo 'pytest || true'\nmake lint # never || true\necho ${{ inputs.x || true }}",
+                "run": (
+                    "echo 'pytest || true'\n"
+                    "make lint # never || true\n"
+                    "echo ${{ inputs.x || true }}"
+                ),
             },
             {"uses": "example/action@v1", "with": {"continue-on-error": True}},
         ],
