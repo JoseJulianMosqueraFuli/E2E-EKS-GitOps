@@ -64,6 +64,11 @@ def test_triage_job_isolates_the_model_and_runs_without_api_credentials() -> Non
     inputs = {item["name"]: item["value"] for item in download["env"]}
     assert re.search(r"/resolve/[a-f0-9]{40}/", inputs["MODEL_URL"])
     assert re.fullmatch(r"sha256:[a-f0-9]{64}", inputs["MODEL_DIGEST"])
+    model_bytes = int(inputs["MODEL_BYTES"])
+    reserved = int(download["resources"]["requests"]["memory"].removesuffix("Mi")) * 2**20
+    limit = int(download["resources"]["limits"]["memory"].removesuffix("Mi")) * 2**20
+    assert model_bytes <= reserved <= limit
+    assert limit >= model_bytes + 256 * 2**20
     assert llama["restartPolicy"] == "Always"
     assert llama["imagePullPolicy"] == "Never"
     runtime = (TRIAGE / "Dockerfile").read_text()
@@ -79,7 +84,8 @@ def test_triage_job_isolates_the_model_and_runs_without_api_credentials() -> Non
     assert {m["name"] for m in triage["volumeMounts"]} == {"triage-code", "cases"}
     assert all(m["readOnly"] for m in triage["volumeMounts"])
     volumes = {v["name"]: v for v in pod["volumes"]}
-    assert "emptyDir" in volumes["weights"]
+    volume = volumes["weights"]["emptyDir"]
+    assert int(volume["sizeLimit"].removesuffix("Mi")) * 2**20 >= model_bytes
     for name, key in (
         ("download-code", "download.py"),
         ("triage-code", "triage.py"),
