@@ -82,9 +82,24 @@ kc apply -k "$ROOT/gitops/applications/apps/kserve/overlays/dev"
 kc -n kserve wait --for=condition=Ready helmrelease/dev-kserve-crd helmrelease/dev-kserve --timeout=600s
 kc -n kserve rollout status deployment/kserve-controller-manager --timeout=300s
 
+log "Check KServe admission for the serving overlay"
+serving_overlay="$ROOT/gitops/applications/apps/model-serving/overlays/dev"
+admission_log="$artifacts/admission.log"
+kc wait --for=condition=Established crd/inferenceservices.serving.kserve.io --timeout=60s
+for attempt in {1..10}; do
+  if kc --request-timeout=15s apply --dry-run=server -k "$serving_overlay" 2>&1 | tee -a "$admission_log"; then
+    break
+  fi
+  if [[ "$attempt" == 10 ]]; then
+    exit 1
+  fi
+  sleep 3
+done
+
 log "InferenceService declared in Git serves ${MODEL_NAME}@champion"
-kc apply -k "$ROOT/gitops/applications/apps/model-serving/overlays/dev"
-kc -n models wait --for=condition=Ready "inferenceservice/${MODEL_NAME}" --timeout=420s
+kc apply -k "$serving_overlay" 2>&1 | tee "$artifacts/serving-apply.log"
+kc -n models wait --for=condition=Ready "inferenceservice/${MODEL_NAME}" --timeout=420s \
+  2>&1 | tee "$artifacts/serving-ready.log"
 
 log "Deploy v1, the champion registered by the smoke test"
 DEPLOY1="$(submit_deployment 1 "")"
