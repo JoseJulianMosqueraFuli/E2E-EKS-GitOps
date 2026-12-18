@@ -116,7 +116,9 @@ class TestTrainEvaluateRegister:
         model_uri, run_id = steps.train(
             train_uri, "clf", "exp", "target", "classification", params={"n_estimators": 20}
         )
-        assert model_uri == f"runs:/{run_id}/model"
+        logged = mlflow.get_run(run_id).outputs.model_outputs
+        assert len(logged) == 1
+        assert model_uri == f"models:/{logged[0].model_id}"
         flavor = mlflow.models.get_model_info(model_uri).flavors["sklearn"]
         assert flavor["serialization_format"] == "skops"
         assert flavor["skops_trusted_types"] == ["sklearn.tree._tree.Tree"]
@@ -358,8 +360,9 @@ class TestStepCLI:
         )
         assert result.exit_code == 0, result.output
         model_uri = (outputs / "model-uri.txt").read_text()
-        assert model_uri.startswith("runs:/")
-        assert (outputs / "run-id.txt").read_text() in model_uri
+        run_id = (outputs / "run-id.txt").read_text()
+        assert model_uri.startswith("models:/")
+        assert mlflow.get_logged_model(model_uri.removeprefix("models:/")).source_run_id == run_id
 
         result = runner.invoke(
             main,
@@ -380,6 +383,8 @@ class TestStepCLI:
         assert (outputs / "model-approved.txt").read_text() == "true"
         report = json.loads((outputs / "evaluation-metrics.json").read_text())
         assert report["primary_metric"] == "f1_score"
+        assert mlflow.get_run(run_id).data.tags["approved"] == "true"
+        assert mlflow.artifacts.load_dict(f"runs:/{run_id}/evaluation.json") == report
 
         result = runner.invoke(
             main,
@@ -396,4 +401,5 @@ class TestStepCLI:
         )
         assert result.exit_code == 0, result.output
         assert (outputs / "model-version.txt").read_text() == "1"
+        assert mlflow.MlflowClient().get_model_version_by_alias("clf", "champion").run_id == run_id
         assert os.path.exists(outputs)

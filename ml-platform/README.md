@@ -55,7 +55,10 @@ external artifacts are not automatically trusted.
 
 Keep the MLflow server image and deployment tags aligned with the client version in `poetry.lock`.
 `MLFLOW_TRACKING_URI` must point to the tracking server root URL, without an `/api/2.0` suffix.
-The training CLI writes `model-uri.txt` and `run-id.txt` only after model logging succeeds. If Argo
+The training CLI writes the URI returned by MLflow (`models:/<model_id>`) to `model-uri.txt`
+and the training run ID to `run-id.txt`. Evaluation and reference predictions load that exact
+model. This avoids retrying a missing `runs:/<run_id>/model` artifact through the storage proxy.
+Evaluation writes its metrics, decision and report to the original training run. If Argo
 reports missing output files, inspect the preceding training exception: the previous client 3.17.1 /
 server 2.22.5 mismatch returned 404 on `/api/2.0/mlflow/logged-models`. Both now use 3.18.0.
 

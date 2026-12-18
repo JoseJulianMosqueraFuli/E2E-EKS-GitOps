@@ -10,6 +10,18 @@ kc() { kubectl --context "$KUBE_CONTEXT" "$@"; }
 product=products/pump-leak
 evidence=test-results/serving/pump-leak
 mkdir -p "$evidence"
+stage=training
+diagnostics() {
+  local rc=$?
+  if (( rc != 0 )); then
+    echo "::error title=pump-leak failed during $stage::See serving-kind-evidence/pump-leak"
+    kc get pods -A -l 'app.kubernetes.io/name in (pump-training,pump-cycles,pump-observer)' \
+      -o 'custom-columns=POD:.metadata.name,PHASE:.status.phase,REASON:.status.reason,EXIT:.status.containerStatuses[*].state.terminated.exitCode,TERMINATED:.status.containerStatuses[*].state.terminated.reason,WAITING:.status.containerStatuses[*].state.waiting.reason' \
+      | tee "$evidence/pods.txt"
+  fi
+  exit "$rc"
+}
+trap diagnostics EXIT
 image="$(kc -n models get inferenceservice default-model -o jsonpath='{.spec.predictor.containers[0].image}')"
 
 run_step() {
@@ -90,11 +102,13 @@ version="$(jq -er --arg sha "$GITHUB_SHA" '
   select(.model == "pump-leak" and .alias == "champion" and .git_commit == $sha
     and .predictions == [0,1]) | .version | select(test("^[1-9][0-9]{0,18}$"))
 ' "$evidence/training.json")"
+stage=serving
 kc patch --local -k scripts/e2e/kind/pump-leak --type=merge \
   -p "{\"spec\":{\"predictor\":{\"annotations\":{\"mlops-platform/model-version\":\"$version\"}}}}" \
   -o yaml | kc create -f -
 kc -n models wait --for=condition=Ready inferenceservice/pump-leak --timeout=420s
 
+stage=observer
 kc create -k gitops/applications/apps/model-serving/overlays/dev-observer
 if ! kc -n models wait --for=condition=complete job/pump-observer --timeout=120s; then
   kc -n models logs job/pump-observer | tee "$evidence/observer.json"
@@ -102,6 +116,7 @@ if ! kc -n models wait --for=condition=complete job/pump-observer --timeout=120s
 fi
 kc -n models logs job/pump-observer > "$evidence/observer.json"
 
+stage=cycles
 run_step cycles python -c '
 import json
 from pathlib import Path
@@ -111,5 +126,6 @@ url = "http://pump-leak-predictor.models.svc.cluster.local/invocations"
 records = json.loads(Path("/products/pump-leak/requests.json").read_text())
 print(json.dumps([inspect_pump(url, "DEMO-01", row, None, demo=True) for row in records]))
 '
+stage=verification
 python3 -m scripts.factory.demo --kind-evidence "$evidence"
 echo "pump-leak@champion v$version · MLflow, KServe y HTTP coinciden · 2 ciclos históricos verificados · revisión humana" >> "$GITHUB_STEP_SUMMARY"

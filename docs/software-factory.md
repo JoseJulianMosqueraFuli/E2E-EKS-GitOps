@@ -101,8 +101,10 @@ El [workflow E2E](../.github/workflows/e2e-kind.yml) ejecuta
    coincidan y que las señales sean 0 y 1, en ese orden.
 
 En el artefacto `serving-kind-evidence`, abre `pump-leak/report.json` tras un éxito.
-Si falla, busca el último archivo disponible entre `training.json`, `observer.json`
-y `cycles.json` y consulta el paso fallido. No hacen falta credenciales de AWS ni de IA.
+Si falla, la anotación de Actions identifica la etapa. Revisa `pump-leak/pods.txt`
+para consultar el estado de los pods y el motivo de terminación, incluso si no se generó
+`training.json`. Los pasos siguientes guardan `observer.json` y `cycles.json`.
+No hacen falta credenciales de AWS ni de IA.
 
 La prueba de kind queda fuera del ApplicationSet. Dev sigue declarando `default-model`.
 La activación de `pump-leak` en dev y la comprobación de Argo CD están pendientes en
