@@ -111,6 +111,49 @@ La activación de `pump-leak` en dev y la comprobación de Argo CD están pendie
 [#106](project/backlog.md#fábrica-de-software-y-mantenimiento). Staging y producción
 esperan además la evaluación con datos de planta.
 
+### Triaje del observador con un LLM en kind
+
+Después de verificar el producto, [`make e2e-kind-triage`](../scripts/e2e/kind-triage.sh)
+ejecuta un [Job independiente](../scripts/e2e/kind/pump-triage/job.yaml) sin token de
+Kubernetes. Descarga [Qwen2.5 1.5B Instruct Q4_K_M](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF)
+con revisión fija y comprueba el tamaño y el SHA-256 antes de cargarlo. El servidor
+[llama.cpp b13409](https://github.com/ggml-org/llama.cpp/releases/tag/b13409)
+usa la CPU del pod y solo escucha en `127.0.0.1`. El runner construye y escanea la
+imagen del servidor para este ensayo. Los pesos quedan en un volumen temporal.
+
+El [triaje](../scripts/factory/triage.py) toma el estado de KServe, la coincidencia de
+versiones, la señal y, cuando existe, la referencia del ciclo simulado. El LLM recibe
+frases construidas con estos valores, sin identificadores de activos ni logs. Propone
+qué revisar primero y elige una de dos explicaciones en español para esa categoría.
+El código comprueba ambas respuestas y añade el siguiente paso para el operador.
+Un resultado contradictorio o incompleto hace fallar el ensayo. Todos los borradores
+requieren revisión humana y el observador carece de funciones de envío o de operación.
+
+| Caso de prueba | Resultado esperado |
+|---|---|
+| Ciclo histórico 2181 sin señal de fuga | Sin alerta para ese ciclo |
+| Ciclo histórico 2094 con señal de fuga | Revisar la bomba y confirmar con una lectura reciente |
+| Falso negativo simulado sobre el ciclo 2094 | Revisar el modelo, las entradas y la referencia |
+| KServe con `Ready=False` simulado | Revisar la plataforma |
+| Observador sin lectura del activo | Evidencia insuficiente |
+| Versión de la respuesta distinta de la desplegada, simulada | Evidencia insuficiente |
+
+El artefacto `serving-kind-evidence` conserva los resultados en `pump-leak/triage.json`
+y la versión del servidor y los pesos en `pump-leak/triage-runtime.json`. El ensayo
+comprueba estas seis situaciones concretas. No mide la precisión en planta.
+
+Para consultar una lectura fuera del ensayo, arranca el mismo servidor con el
+archivo verificado y ejecuta el observador en otra terminal.
+
+```bash
+llama-server --model "$GGUF" --alias qwen-pump --host 127.0.0.1 --port 18943 \
+  --threads 2 --ctx-size 2048 --parallel 1 --no-ui --offline
+python3 -m scripts.factory.observe --reading "$INSPECTION_JSON" --context "$KUBE_CONTEXT" --triage
+```
+
+Usa `--reference 0` o `--reference 1` únicamente para una simulación con etiqueta
+conocida. Si el LLM falla, el comando conserva el informe original y devuelve un error.
+
 ## Convertir un hallazgo en una orden de trabajo
 
 La [plantilla de issue](../.github/ISSUE_TEMPLATE/factory.yml) solicita cuatro campos.

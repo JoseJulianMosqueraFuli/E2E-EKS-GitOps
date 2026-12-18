@@ -276,7 +276,7 @@ Los estados por ID y la evidencia de la revision sustituyen los antiguos totales
 | # | Pendiente | Evidencia de cierre |
 |---|---|---|
 | 105 | Activar el primer ciclo de la [fábrica](../software-factory.md) con entornos protegidos y controles de rama. El constructor y tres revisores tienen pruebas con respuestas simuladas. | Issue autorizado, pruebas verificadas en Actions, PR en borrador, bloqueo de una propuesta fuera de alcance y aprobación humana. Comprobar la protección efectiva de CODEOWNERS. |
-| 106 | Validar [pump-leak](../../products/README.md) en dev tras #52. El ensayo local funciona con `make demo-factory`. El [ensayo en kind](../software-factory.md#ensayo-en-el-clúster-temporal-de-github-actions) falló en `3513294` antes de guardar el resultado del entrenamiento. El pipeline ahora usa la URI que devuelve MLflow para evitar reintentos sobre la ruta inexistente del artefacto del run. | Verificar el informe de kind con las dos predicciones y la versión de KServe. En dev, registrar en MLflow, servir por KServe y contrastar el estado de Argo CD. Validar fallos omitidos y falsas alarmas con datos de planta antes de promover a staging y producción. |
+| 106 | Validar [pump-leak](../../products/README.md) en dev tras #52. El [ensayo de kind](https://github.com/JoseJulianMosqueraFuli/E2E-EKS-GitOps/actions/runs/50372413324) verificó ambas predicciones y la versión de KServe. El [triaje con LLM](../software-factory.md#triaje-del-observador-con-un-llm-en-kind) añade seis casos y borradores para revisión humana. | En dev, registrar en MLflow, servir por KServe y contrastar el estado de Argo CD. Validar fallos omitidos y falsas alarmas con datos de planta antes de promover a staging y producción. |
 
 ## LOW (27)
 

@@ -85,6 +85,22 @@ jobs:
           cache-from: type=gha,scope=mlflow-server
           cache-to: type=gha,mode=max,scope=mlflow-server
 
+      - name: Build CPU llama.cpp runtime for kind
+        uses: docker/build-push-action@v6
+        with:
+          context: scripts/e2e/kind/pump-triage
+          load: true
+          tags: llama-runtime:b13409
+
+      - name: Scan llama.cpp runtime
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: llama-runtime:b13409
+          scanners: vuln
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+
       - name: Create kind cluster
         uses: helm/kind-action@v1
         with:
@@ -102,7 +118,7 @@ jobs:
           registry="${AWS_ACCOUNT_ID}.dkr.ecr.${AWS_REGION}.amazonaws.com"
           docker tag mlops-platform:0.1.5 "${registry}/mlops-dev-trainer:0.1.5"
           docker tag mlflow-server:3.18.0 "${registry}/mlops-dev-mlflow-server:3.18.0"
-          kind load docker-image "${registry}/mlops-dev-trainer:0.1.5" "${registry}/mlops-dev-mlflow-server:3.18.0" --name mlops-e2e
+          kind load docker-image "${registry}/mlops-dev-trainer:0.1.5" "${registry}/mlops-dev-mlflow-server:3.18.0" llama-runtime:b13409 --name mlops-e2e
 
       - name: Run end-to-end smoke test
         env:
@@ -128,6 +144,11 @@ jobs:
         env:
           KUBE_CONTEXT: kind-mlops-e2e
         run: make e2e-kind-product
+
+      - name: Verify observer LLM triage and customer drafts on kind
+        env:
+          KUBE_CONTEXT: kind-mlops-e2e
+        run: make e2e-kind-triage
 
       - name: Retain Chaos evidence
         if: always()

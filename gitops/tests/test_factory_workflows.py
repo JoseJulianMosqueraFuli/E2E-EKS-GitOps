@@ -170,15 +170,29 @@ def test_pump_rehearsal_follows_rollback_and_only_runs_in_ci() -> None:
     steps = workflow["jobs"]["smoke"]["steps"]
     commands = [step.get("run") for step in steps]
     assert commands.index("make e2e-kind-serve") < commands.index("make e2e-kind-product")
+    assert commands.index("make e2e-kind-product") < commands.index("make e2e-kind-triage")
+    runtime = yaml.safe_load((ROOT / "scripts/e2e/kind/pump-triage/job.yaml").read_text())
+    image = runtime["spec"]["template"]["spec"]["initContainers"][1]["image"]
+    build = next(step for step in steps if step.get("with", {}).get("tags") == image)
+    scan = next(step for step in steps if step.get("with", {}).get("image-ref") == image)
+    assert build["with"]["load"] is True and not build["with"].get("push")
+    assert scan["uses"].startswith("aquasecurity/trivy-action@")
+    assert scan["with"]["exit-code"] == "1"
+    assert steps.index(build) < steps.index(scan) < commands.index("make e2e-kind-triage")
+    assert any("kind load docker-image" in cmd and image in cmd for cmd in commands if cmd)
     assert any(
         step.get("with", {}).get("build-args") == "GIT_COMMIT=${{ github.sha }}" for step in steps
     )
     for context in ("kind-mlops-e2e", "kind-other"):
-        blocked = subprocess.run(
-            ["bash", ROOT / "scripts/e2e/kind-product.sh"],
-            env={"KUBE_CONTEXT": context, "GITHUB_ACTIONS": str(context == "kind-other").lower()},
-            capture_output=True,
-            text=True,
-        )
-        assert blocked.returncode == 1
-        assert "disposable GitHub Actions kind cluster" in blocked.stderr
+        for script in ("kind-product.sh", "kind-triage.sh"):
+            blocked = subprocess.run(
+                ["bash", ROOT / "scripts/e2e" / script],
+                env={
+                    "KUBE_CONTEXT": context,
+                    "GITHUB_ACTIONS": str(context == "kind-other").lower(),
+                },
+                capture_output=True,
+                text=True,
+            )
+            assert blocked.returncode == 1
+            assert "disposable GitHub Actions kind cluster" in blocked.stderr

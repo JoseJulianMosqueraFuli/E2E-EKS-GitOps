@@ -6,7 +6,7 @@ from unittest.mock import Mock, patch
 import pytest
 
 with patch.object(sys, "path", [str(Path(__file__).resolve().parents[2]), *sys.path]):
-    from scripts.factory import observe
+    from scripts.factory import observe, triage
 
 LATEST = {
     "model": "pump-leak",
@@ -70,6 +70,70 @@ def _reading(tmp_path: Path, **overrides: object) -> list[str]:
     path = tmp_path / "reading.json"
     path.write_text(json.dumps({**READING, **overrides}))
     return ["--reading", str(path)]
+
+
+def test_local_triage_only_receives_minimal_facts_and_protects_simulations(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path, sources: Mock
+) -> None:
+    args = [*REMOTE, *_reading(tmp_path, demo=True), "--triage", "--reference", "1"]
+    draft = triage.GUIDANCE["C"].statements[0]
+    with patch.object(triage, "_complete", side_effect=["C", draft]) as infer:
+        assert observe.main(args) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["triaje"]["origen_a_revisar"] == "maquina"
+    assert result["triaje"]["borrador_cliente"] == triage.DEMO_PREFIX + draft
+    assert result["triaje"]["requiere_revision_humana"] is True
+    sources.explain.assert_not_called()
+    assert infer.call_count == 2
+    for request in infer.call_args_list:
+        assert (
+            request.args[1]
+            == "Service OK. Version verified. Leak detected. Reference check PASSED."
+        )
+
+
+def test_llm_failure_preserves_observation_without_publishing_a_diagnosis(
+    capsys: pytest.CaptureFixture[str], sources: Mock
+) -> None:
+    with patch.object(triage, "_request", return_value={"choices": []}):
+        assert observe.main([*REMOTE, "--triage"]) == 1
+    result = json.loads(capsys.readouterr().out)
+    assert result["estado_servicio"] == "listo"
+    assert result["estado_riesgo"] == "sin_lectura"
+    assert result["requiere_revision_humana"] is True
+    assert "triaje" not in result and "error" in result
+
+
+def test_reference_requires_a_simulation(tmp_path: Path) -> None:
+    with patch.object(triage, "_request") as infer, pytest.raises(SystemExit):
+        observe.main([*_reading(tmp_path), "--triage", "--reference", "1"])
+    infer.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "service,version,signal,reference,output",
+    [
+        ("listo", True, None, None, "C"),
+        ("listo", True, 0, 1, "D"),
+        ("listo", True, 1, 1, "B"),
+        ("listo", False, 1, None, "C"),
+        ("no_listo", True, 1, None, "C"),
+        ("desconocido", None, None, None, "A"),
+        ("listo", True, 1, None, "C extra"),
+    ],
+)
+def test_reject_unsupported_llm_hypothesis(
+    service: str, version: bool | None, signal: int | None, reference: int | None, output: str
+) -> None:
+    evidence = triage.Evidence(service, version, signal, reference, demo=True)
+    with patch.object(triage, "_complete", return_value=output), pytest.raises(triage.TriageError):
+        triage.diagnose(evidence)
+
+
+def test_reject_unconstrained_customer_text() -> None:
+    with patch.object(triage, "_complete", side_effect=["C", "Diagnóstico definitivo."]):
+        with pytest.raises(triage.TriageError):
+            triage.diagnose(triage.Evidence("listo", True, 1, None, demo=True))
 
 
 def test_default_is_offline_and_examples_are_not_incidents(
