@@ -1,7 +1,7 @@
 # ML platform
 
 Python components for training, inference, feature management, data validation and model monitoring.
-Supports Python 3.11–3.14; ML CI and container images use Python 3.14.10.
+Supports Python 3.11–3.14; ML CI and container images use Python 3.14.11.
 
 [Documentation index](../docs/README.md) · [Local walkthrough (Español)](../docs/quick-start-guide.md) · [ML development guide](../docs/ml-platform-guide.md)
 
@@ -48,16 +48,19 @@ version of each dependency, including Feast's Tenacity requirement.
 Pillow is pinned to 13.0.0 in the lock and the standalone MLflow server image to fix
 [CVE-2026-112403](https://github.com/python-pillow/Pillow/security/advisories/GHSA-8g5g-8vmr-9782).
 This security update requires Python 3.11 or newer. Training and monitoring images install the same
-locked dependency on Python 3.14.10.
+locked dependency on Python 3.14.11.
 MLflow models use the `skops` serialization format. Logging allows only the internal
 `sklearn.tree._tree.Tree` type needed by the models fitted in this process; arbitrary types discovered in
 external artifacts are not automatically trusted.
 
 Keep the MLflow server image and deployment tags aligned with the client version in `poetry.lock`.
 `MLFLOW_TRACKING_URI` must point to the tracking server root URL, without an `/api/2.0` suffix.
-The training CLI writes `model-uri.txt` and `run-id.txt` only after model logging succeeds. If Argo
+The training CLI writes the URI returned by MLflow (`models:/<model_id>`) to `model-uri.txt`
+and the training run ID to `run-id.txt`. Evaluation and reference predictions load that exact
+model. This avoids retrying a missing `runs:/<run_id>/model` artifact through the storage proxy.
+Evaluation writes its metrics, decision and report to the original training run. If Argo
 reports missing output files, inspect the preceding training exception: the previous client 3.17.1 /
-server 2.22.5 mismatch returned 404 on `/api/2.0/mlflow/logged-models`. Both now use 3.17.2.
+server 2.22.5 mismatch returned 404 on `/api/2.0/mlflow/logged-models`. Both now use 3.18.0.
 
 The server image also includes `src/pipelines/mlflow_bootstrap.py`, invoked by a Kubernetes init
 container. It serializes fresh PostgreSQL schema initialization across replicas with an advisory lock
@@ -106,10 +109,14 @@ with IRSA. Implementation: `src/pipelines/steps.py` and `src/pipelines/serving.p
 
 ## Container images
 
+All three images install dependencies during the build and remove pip from the final
+runtime, including its bundled libraries. Rebuild the image to change a dependency.
+The builder and test stages retain their packaging tools.
+
 | File | Image | Notes |
 |------|-------|-------|
 | `Dockerfile` | `mlops-platform` | Stages `builder` (core deps from `poetry.lock`), `test` (all extras + pytest, including Feast definitions and temporary test data), `runtime` (non-root UID 8737, read-only root filesystem compatible) |
-| `Dockerfile.mlflow-server` | `mlflow-server` | MLflow 3.17.2 + psycopg2 + boto3, UID 1000; matches the locked client |
+| `Dockerfile.mlflow-server` | `mlflow-server` | MLflow 3.18.0 + psycopg2 + boto3, UID 1000; matches the locked client |
 | `Dockerfile.monitoring` | monitoring service | Monitoring extra from `poetry.lock`, UID 8737, import and HTTP health checks |
 
 CI (`.github/workflows/ml-platform-image.yml`) runs the `test` stage and publishes `runtime` to GHCR for

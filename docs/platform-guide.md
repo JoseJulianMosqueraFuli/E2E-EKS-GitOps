@@ -61,7 +61,7 @@ The platform connects the following stages of the ML lifecycle on Kubernetes:
 | **ML Platform**          | Ready-to-use models, training pipelines, CLI         |
 | **`mlops-platform` image** | One container image for every pipeline step (`step split/train/evaluate/register`) and for the model server (`step serve`) |
 | **Argo Workflows v4**    | Training pipeline with a promotion gate against the `@champion` model |
-| **MLflow 3.17.2**        | Track experiments, model registry with aliases (own server image with PostgreSQL + S3 drivers) |
+| **MLflow 3.18.0**        | Track experiments, model registry with aliases (own server image with PostgreSQL + S3 drivers) |
 | **Kubeflow Pipelines**   | Optional pipeline UI/SDK (KFP 2.17.2)                |
 | **KServe 0.21**          | Serve the `@champion` model declared in Git (Standard mode, no Knative); deployments roll out the alias and roll back on failure |
 | **Prometheus + Grafana** | Metrics, dashboards, and cost monitoring             |
@@ -98,7 +98,7 @@ need an authorized AWS CLI profile/session and network access to the EKS API.
 
 | Package            | Version  | Notes                                                    |
 | ------------------ | -------- | -------------------------------------------------------- |
-| MLflow             | 3.17.2   | Same version in the client (`poetry.lock`) and the server image |
+| MLflow             | 3.18.0   | Same version in the client (`poetry.lock`) and the server image |
 | scikit-learn       | >= 1.4.2   | Model training (preprocessing + model saved as one pipeline) |
 | pandas / pyarrow   | 2.x / >= 14 | CSV and Parquet, local paths or `s3://`               |
 | Great Expectations | 1.x      | Optional extra `validation`                              |

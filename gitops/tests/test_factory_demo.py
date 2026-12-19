@@ -6,7 +6,8 @@ from unittest.mock import patch
 import pytest
 
 with patch.object(sys, "path", [str(Path(__file__).resolve().parents[2]), *sys.path]):
-    from scripts.factory import demo
+    from scripts.e2e import triage_cases
+    from scripts.factory import demo, triage
 
 
 @pytest.fixture
@@ -40,6 +41,32 @@ def rehearsal() -> dict:
         },
         "commit": commit,
     }
+
+
+def test_llm_gate_checks_model_answers_against_the_current_kind_run(rehearsal: dict) -> None:
+    report = demo.verify(
+        rehearsal["training"], rehearsal["cycles"], rehearsal["commit"], rehearsal["observer"]
+    )
+    with pytest.raises(ValueError):
+        triage_cases.cases(report, "f" * 40)
+    inputs = triage_cases.cases(report, rehearsal["commit"])
+    assert all(item.demo for item in inputs)
+    assert inputs[1].signal == inputs[1].reference == 1
+    assert inputs[2].signal == 0 and inputs[2].reference == 1
+    results = []
+    for item, code in zip(inputs, "DCBAEE", strict=True):
+        with patch.object(
+            triage, "_complete", side_effect=[code, triage.GUIDANCE[code].statements[0]]
+        ):
+            results.append(triage.diagnose(item))
+    assert len(triage_cases.verify(inputs, results)["casos"]) == 6
+    with pytest.raises(ValueError):
+        triage_cases.verify(inputs, results[:-1])
+    with pytest.raises(ValueError):
+        triage_cases.verify(inputs, list(reversed(results)))
+    results[0]["requiere_revision_humana"] = False
+    with pytest.raises(ValueError):
+        triage_cases.verify(inputs, results)
 
 
 def test_kind_reads_only_this_runs_evidence(

@@ -90,6 +90,62 @@ def test_observer_can_only_read_the_named_service_and_runs_offline(tmp_path: Pat
     assert report["requiere_revision_humana"]
 
 
+def test_kind_training_reserves_cpu_for_the_running_predictor() -> None:
+    workflow = subprocess.check_output(
+        [
+            "bash",
+            "-euc",
+            """
+            source scripts/e2e/workflow-helpers.sh
+            kc() { cat; }
+            MODEL_NAME=default-model
+            submit_training -1.0 s3://mlops-curated-data/training/data.csv
+            """,
+        ],
+        cwd=ROOT,
+        text=True,
+    )
+    spec = yaml.safe_load(workflow)["spec"]
+    assert spec["workflowTemplateRef"]["name"] == "model-training-template"
+    assert yaml.safe_load(spec["podSpecPatch"]) == {
+        "containers": [{"name": "main", "resources": {"requests": {"cpu": "250m"}}}]
+    }
+
+
+def test_kind_registration_checks_both_versions_on_the_register_node() -> None:
+    node = {
+        "displayName": "register-model",
+        "outputs": {
+            "parameters": [
+                {"name": "model-version", "value": "3"},
+                {"name": "previous-version", "value": "2"},
+            ]
+        },
+    }
+    workflow = json.dumps({"status": {"nodes": {"e2e-train-123": node}}})
+    for current, previous, expected in [("3", "2", 0), ("4", "2", 1), ("3", "1", 1)]:
+        result = subprocess.run(
+            [
+                "bash",
+                "-euc",
+                """
+                source scripts/e2e/workflow-helpers.sh
+                workflow=$1
+                kc() { echo "$workflow"; }
+                expect_registration workflow.argoproj.io/e2e-train "$2" "$3"
+                """,
+                "bash",
+                workflow,
+                current,
+                previous,
+            ],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == expected, result.stdout + result.stderr
+
+
 def test_pump_rehearsal_keeps_dev_predictor_and_reuses_its_serving_contract() -> None:
     overlays = OBSERVER.parent
     dev = subprocess.check_output(["kustomize", "build", overlays / "dev"], text=True)
@@ -114,15 +170,29 @@ def test_pump_rehearsal_follows_rollback_and_only_runs_in_ci() -> None:
     steps = workflow["jobs"]["smoke"]["steps"]
     commands = [step.get("run") for step in steps]
     assert commands.index("make e2e-kind-serve") < commands.index("make e2e-kind-product")
+    assert commands.index("make e2e-kind-product") < commands.index("make e2e-kind-triage")
+    runtime = yaml.safe_load((ROOT / "scripts/e2e/kind/pump-triage/job.yaml").read_text())
+    image = runtime["spec"]["template"]["spec"]["initContainers"][1]["image"]
+    build = next(step for step in steps if step.get("with", {}).get("tags") == image)
+    scan = next(step for step in steps if step.get("with", {}).get("image-ref") == image)
+    assert build["with"]["load"] is True and not build["with"].get("push")
+    assert scan["uses"].startswith("aquasecurity/trivy-action@")
+    assert scan["with"]["exit-code"] == "1"
+    assert steps.index(build) < steps.index(scan) < commands.index("make e2e-kind-triage")
+    assert any("kind load docker-image" in cmd and image in cmd for cmd in commands if cmd)
     assert any(
         step.get("with", {}).get("build-args") == "GIT_COMMIT=${{ github.sha }}" for step in steps
     )
     for context in ("kind-mlops-e2e", "kind-other"):
-        blocked = subprocess.run(
-            ["bash", ROOT / "scripts/e2e/kind-product.sh"],
-            env={"KUBE_CONTEXT": context, "GITHUB_ACTIONS": str(context == "kind-other").lower()},
-            capture_output=True,
-            text=True,
-        )
-        assert blocked.returncode == 1
-        assert "disposable GitHub Actions kind cluster" in blocked.stderr
+        for script in ("kind-product.sh", "kind-triage.sh"):
+            blocked = subprocess.run(
+                ["bash", ROOT / "scripts/e2e" / script],
+                env={
+                    "KUBE_CONTEXT": context,
+                    "GITHUB_ACTIONS": str(context == "kind-other").lower(),
+                },
+                capture_output=True,
+                text=True,
+            )
+            assert blocked.returncode == 1
+            assert "disposable GitHub Actions kind cluster" in blocked.stderr

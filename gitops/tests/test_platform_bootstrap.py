@@ -124,6 +124,10 @@ def test_mlflow_server_matches_the_locked_client():
     container = deployment["spec"]["template"]["spec"]["containers"][0]
     assert container["image"] == f"mlflow-server:{version}"
     assert any(e["name"] == "MLFLOW_SERVER_ALLOWED_HOSTS" for e in container["env"])
+    for workflow in ("e2e-kind.yml", "publish-ecr.yml"):
+        source = (ROOT / ".github/workflows" / workflow).read_text()
+        tags = re.findall(r"mlflow-server:(\d+\.\d+\.\d+)", source)
+        assert set(tags) == {version}, workflow
 
 
 @pytest.mark.parametrize(

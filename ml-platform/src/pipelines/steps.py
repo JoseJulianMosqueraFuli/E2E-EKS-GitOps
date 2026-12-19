@@ -10,6 +10,7 @@ with IRSA.
 import io
 import logging
 import os
+import re
 from typing import Any, Dict, Optional, Tuple
 from urllib.parse import urlparse
 
@@ -243,7 +244,7 @@ def train(
 
         sample = X.head(5)
         signature = infer_signature(sample, pipeline.predict(sample))
-        mlflow.sklearn.log_model(
+        model_info = mlflow.sklearn.log_model(
             pipeline,
             name="model",
             signature=signature,
@@ -253,7 +254,7 @@ def train(
         )
         run_id = run.info.run_id
 
-    model_uri = f"runs:/{run_id}/model"
+    model_uri = model_info.model_uri
     logger.info("Trained %s: %s (train metrics %s)", model_name, model_uri, train_metrics)
     return model_uri, run_id
 
@@ -354,8 +355,12 @@ def evaluate(
     if baseline_score is not None:
         report["baseline_score"] = baseline_score
 
+    run_id = None
     if model_uri.startswith("runs:/"):
         run_id = model_uri.split("/")[1]
+    elif logged_model := re.fullmatch(r"models:/([^/@]+)", model_uri):
+        run_id = mlflow.get_logged_model(logged_model[1]).source_run_id
+    if run_id:
         with mlflow.start_run(run_id=run_id):
             mlflow.log_metrics({f"test_{k}": v for k, v in metrics.items()})
             mlflow.log_dict(report, "evaluation.json")

@@ -240,8 +240,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--issue", type=int)
     parser.add_argument("--pr", type=int)
     parser.add_argument("--context", help="Consultar KServe y Argo CD en este contexto")
-    parser.add_argument("--ask", help="Enviar la pregunta y un resumen mínimo a Anthropic")
+    analysis = parser.add_mutually_exclusive_group()
+    analysis.add_argument("--ask", help="Enviar la pregunta y un resumen mínimo a Anthropic")
+    analysis.add_argument("--triage", action="store_true", help="Consultar el LLM local de triaje")
+    parser.add_argument(
+        "--reference", type=int, choices=(0, 1), help="Etiqueta del ciclo histórico"
+    )
     args = parser.parse_args(argv)
+    if args.reference is not None and not (args.triage and args.reading):
+        parser.error("--reference requiere --triage y una lectura de simulación.")
     github_args = (args.repo, args.issue, args.pr)
     if github_args.count(None) not in (0, 3):
         parser.error("Indica --repo, --issue y --pr juntos.")
@@ -256,6 +263,16 @@ def main(argv: list[str] | None = None) -> int:
         result = report(reading, github, cluster, in_cluster=args.context == "in-cluster")
     except (ValueError, TypeError, KeyError, OSError, RecursionError):
         parser.error("Revisa el formato de los archivos y los parámetros de consulta.")
+    if args.triage:
+        from scripts.factory import triage
+
+        try:
+            evidence = triage.Evidence.from_observer(result, reading, args.reference)
+            result["triaje"] = triage.diagnose(evidence)
+        except ValueError:
+            parser.error("Solo se puede comparar una referencia con un ciclo simulado.")
+        except triage.TriageError:
+            result["error"] = "No se pudo validar el triaje. Se conserva el informe original."
     if args.ask is not None:
         question = args.ask
         if reading:

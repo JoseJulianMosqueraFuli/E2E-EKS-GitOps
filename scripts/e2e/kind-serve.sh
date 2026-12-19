@@ -82,9 +82,24 @@ kc apply -k "$ROOT/gitops/applications/apps/kserve/overlays/dev"
 kc -n kserve wait --for=condition=Ready helmrelease/dev-kserve-crd helmrelease/dev-kserve --timeout=600s
 kc -n kserve rollout status deployment/kserve-controller-manager --timeout=300s
 
+log "Check KServe admission for the serving overlay"
+serving_overlay="$ROOT/gitops/applications/apps/model-serving/overlays/dev"
+admission_log="$artifacts/admission.log"
+kc wait --for=condition=Established crd/inferenceservices.serving.kserve.io --timeout=60s
+for attempt in {1..10}; do
+  if kc --request-timeout=15s apply --dry-run=server -k "$serving_overlay" 2>&1 | tee -a "$admission_log"; then
+    break
+  fi
+  if [[ "$attempt" == 10 ]]; then
+    exit 1
+  fi
+  sleep 3
+done
+
 log "InferenceService declared in Git serves ${MODEL_NAME}@champion"
-kc apply -k "$ROOT/gitops/applications/apps/model-serving/overlays/dev"
-kc -n models wait --for=condition=Ready "inferenceservice/${MODEL_NAME}" --timeout=420s
+kc apply -k "$serving_overlay" 2>&1 | tee "$artifacts/serving-apply.log"
+kc -n models wait --for=condition=Ready "inferenceservice/${MODEL_NAME}" --timeout=420s \
+  2>&1 | tee "$artifacts/serving-ready.log"
 
 log "Deploy v1, the champion registered by the smoke test"
 DEPLOY1="$(submit_deployment 1 "")"
@@ -94,8 +109,7 @@ expect "$(served_version)" "1" "rolled-out version"
 log "Train and deploy v2"
 TRAIN2="$(submit_training -1.0 "$TRAINING_DATA")"
 wait_workflow "$TRAIN2"
-expect "$(workflow_output "$TRAIN2" model-version)" "2" "v2 registered"
-expect "$(workflow_output "$TRAIN2" previous-version)" "1" "v2 replaces"
+expect_registration "$TRAIN2" 2 1
 DEPLOY2="$(submit_deployment 2 1)"
 wait_workflow "$DEPLOY2"
 expect "$(served_version)" "2" "rolled-out version"
@@ -150,8 +164,7 @@ kc -n argo-workflows wait --for=jsonpath='{.status.phase}'=Succeeded pod/e2e-sch
 log "v3 needs a feature production requests do not send: the gate must restore v2"
 TRAIN3="$(submit_training -1.0 "$SCHEMA_CHANGE_DATA")"
 wait_workflow "$TRAIN3"
-expect "$(workflow_output "$TRAIN3" model-version)" "3" "v3 registered"
-expect "$(workflow_output "$TRAIN3" previous-version)" "2" "v3 replaces"
+expect_registration "$TRAIN3" 3 2
 DEPLOY3="$(submit_deployment 3 2)"
 if wait_workflow "$DEPLOY3"; then
   echo "FAIL: the v3 deployment should have been rejected"
