@@ -204,9 +204,11 @@ kubernetes_cleanup() {
 }
 
 down() {
-  local region cluster
-  region="$(window_region)"
-  cluster="$(window_cluster)"
+  local region="${AWS_REGION:-AWS_REGION}" cluster="$DEFAULT_CLUSTER"
+  if [ "$EXECUTE" = 1 ]; then
+    region="$(window_region)"
+    cluster="$(window_cluster)"
+  fi
   if ! kubernetes_cleanup "$cluster"; then
     phase "down: Kubernetes cleanup incomplete; continuing so billing stops, check the report for volumes"
   fi
@@ -220,7 +222,7 @@ down() {
     run aws logs delete-log-group --region "$region" --log-group-name "/aws/eks/$cluster/cluster"
   fi
   phase "down: billable leftovers"
-  report "$region" "$cluster"
+  run report "$region" "$cluster"
 }
 
 case "$command" in
