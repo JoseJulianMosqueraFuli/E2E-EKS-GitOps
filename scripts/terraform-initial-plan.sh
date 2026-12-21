@@ -18,6 +18,7 @@ trap 'rm -rf "$plan_directory"' EXIT
 
 tar -C "$repository_root" \
   --exclude=.terraform \
+  --exclude=backend.hcl \
   --exclude='*.tfstate*' \
   --exclude='*.tfvars' \
   --exclude='*.tfvars.json' \

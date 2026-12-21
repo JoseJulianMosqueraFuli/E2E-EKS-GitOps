@@ -76,15 +76,33 @@ reuse the same KMS key.
   MLflow secret retrieval. Trust policies match an exact namespace, service account and STS audience.
   Argo has no ECR permissions: deployments move the `@champion` alias instead of building images.
   `scripts/setup-mlops-stack.sh` creates no IAM roles; it stops if one of these is missing.
-- `ecr-publisher` trusts only the configured repository and GitHub environment. Dev can create the
-  account-wide GitHub OIDC provider; set `github_oidc_provider_arn` when one already exists.
-- `.github/workflows/publish-ecr.yml` is manual and publishes the initial **dev** images with semantic
-  and commit tags. Configure `AWS_ROLE_ARN` and `AWS_REGION` in the protected GitHub `dev` environment.
-  Run it with the platform version used by the overlays. Promotion of the same digest into staging/prod
-  repositories is tracked separately; rebuilding an image is not promotion.
+- The [ECR publisher](../../infra/modules/ecr-publisher/main.tf) trusts the configured GitHub
+  repository, its environment and the `main` branch. Only dev publishes initial images. Promotion
+  of the same digest to staging and prod is tracked in #65.
 
 None of these resources are created by validation. Secrets Manager database/gateway values must also
 exist before External Secrets can populate the Kubernetes Secrets.
+
+### Prepare ECR publication through OIDC
+
+1. In GitHub **Settings → Environments**, create `dev` and allow deployments only from the branch
+   `main`. Keep this separate from [terraform-plan-dev](../terraform-ci.md). The planning role has
+   no ECR permissions. Configure the environment before dispatching the publisher.
+2. Verify that the [repository OIDC settings](https://api.github.com/repos/JoseJulianMosqueraFuli/E2E-EKS-GitOps/actions/oidc/customization/sub)
+   use the prefix `repo:JoseJulianMosqueraFuli/E2E-EKS-GitOps`. The shared role checks
+   `aud=sts.amazonaws.com`, `sub=repo:<owner>/<repository>:environment:<environment>` and
+   [`ref=refs/heads/main`](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_iam-condition-keys.html)
+   with exact matches. A [custom or immutable subject](https://docs.github.com/en/actions/reference/security/oidc)
+   requires updating the trust policy before publishing.
+3. During the approved AWS setup, check for the account's GitHub provider first. If it already
+   exists, set `github_oidc_provider_arn` in the ignored Terraform variables before the first dev
+   plan. It must belong to the same account and use `token.actions.githubusercontent.com` with
+   audience `sts.amazonaws.com`. Otherwise dev creates it once. Staging and prod reuse it.
+4. After the dev foundation exists, set the `dev` environment variables `AWS_ROLE_ARN` from
+   `ecr_publisher_role_arn` and `AWS_REGION` from `platform_config.AWS_REGION`. The publisher can
+   obtain an ECR token and pull or push images only in the trainer, MLflow server and monitoring
+   repositories. Dispatch the [publisher](../../.github/workflows/publish-ecr.yml) from `main`
+   with the version used by the overlays. Verify the first publication and the retry below.
 
 ### Retrying a dev ECR publication
 
@@ -151,13 +169,29 @@ Dev follows `main` and excludes the optional ArgoCD Ingress. The bootstrap overl
 checked layer readiness and application rendering. EKS access, S3 uploads and communication
 under enforced NetworkPolicies still require a dev window.
 
-The Terraform roots declare an unconfigured S3 backend. Local checks use `init -backend=false`.
-`scripts/bootstrap-terraform-backend.sh <env> "$AWS_REGION"` creates an account/region-specific state
-bucket and writes the ignored `infra/environments/<env>/backend.hcl`. It configures versioning, SSE-KMS,
-public-access blocking and a TLS-only policy. State locking uses S3 lock files (`use_lockfile = true`,
-Terraform 1.11 or later); there is no DynamoDB lock table. It does not initialize Terraform or
-migrate state. Review the file, then initialize explicitly; use `-migrate-state` only after reviewing an
-existing-state migration. HIGH-001 stays open until that operational step succeeds.
+### Terraform state
+
+All four roots use a partial S3 backend. Run `make backend-preview ENV=dev` to inspect the settings
+offline. Missing `AWS_ACCOUNT_ID` and `AWS_REGION` appear as placeholders. The preview writes no
+files. Local validation uses `init -backend=false`.
+
+For the first approved deployment, the operator exports the expected `AWS_ACCOUNT_ID` and
+`AWS_REGION`, checks that Terraform's `aws_region` matches, and authenticates the AWS CLI.
+Run `bash scripts/bootstrap-terraform-backend.sh dev "$AWS_REGION" --execute` with AWS CLI and
+`jq` available. Replace `dev` with the intended root. The script checks the session account and
+only attempts bucket creation after a 404. Review access errors, unexpected regions, explicit KMS
+keys or differing policies before retrying. It preserves conflicting local configuration.
+
+The bucket uses versioning, public access blocking and a TLS-only policy. The generated
+`infra/environments/<env>/backend.hcl` restricts the account, selects the AWS managed S3 KMS key
+and enables [S3 lock files](https://developer.hashicorp.com/terraform/language/backend/s3).
+The Terraform operator needs read/write access to the state, list access to its prefix and
+read/write/delete access to the `.tflock` object. The ECR publisher has no state permissions.
+
+Review the ignored file before running `make init ENV=dev` for a new deployment. For existing state,
+back it up and review migration separately before using `-migrate-state`. Neither the bootstrap nor
+`make clean` deletes local state or backups. HIGH-001 remains open until remote initialization and
+locking have been verified in the account.
 
 ## Backup and recovery
 

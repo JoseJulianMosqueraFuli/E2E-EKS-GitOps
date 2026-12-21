@@ -1,6 +1,6 @@
 # Makefile for MLOps Platform
 
-.PHONY: help init plan apply destroy test test-terraform-plan terraform-initial-plan test-unit test-integration clean \
+.PHONY: help backend-preview init plan apply destroy test test-terraform-plan terraform-initial-plan test-unit test-integration clean \
         mlops-install mlops-uninstall mlops-status mlops-mlflow-only mlops-monitoring-only mlops-core mlops-full \
         setup-github \
         platform-config terraform-fmt-check validate-terraform validate-kubernetes validate-platform-config validate-python validate-all \
@@ -24,6 +24,7 @@ help: ## Show this help message
 	@echo 'Usage: make [target] [ENV=environment]'
 	@echo ''
 	@echo 'Infrastructure Targets:'
+	@echo '  backend-preview      Preview the S3 backend without AWS or file writes'
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z_-]+:.*?## / {printf "  %-20s %s\n", $$1, $$2}' $(MAKEFILE_LIST) | grep -E "(init|plan|apply|destroy|test|clean)"
 	@echo ''
 	@echo 'MLOps Targets:'
@@ -39,8 +40,12 @@ help: ## Show this help message
 	@echo '  MLOPS_TOOLS=$(MLOPS_TOOLS)  MLOps tools to deploy'
 
 # Infrastructure Targets
+backend-preview:
+	@bash scripts/bootstrap-terraform-backend.sh "$(ENV)"
+
 init: ## Initialize Terraform
-	cd infra/environments/$(ENV) && terraform init
+	@test -s infra/environments/$(ENV)/backend.hcl || { echo "Missing backend.hcl. Review make backend-preview ENV=$(ENV) first." >&2; exit 1; }
+	terraform -chdir=infra/environments/$(ENV) init -input=false -backend-config=backend.hcl
 
 plan: ## Plan Terraform changes
 	cd infra/environments/$(ENV) && terraform plan
@@ -99,8 +104,6 @@ test-integration: ## Run integration tests
 
 clean: ## Clean temporary files
 	find . -name "*.tfplan" -delete
-	find . -name ".terraform" -type d -exec rm -rf {} +
-	find . -name "terraform.tfstate*" -delete
 	find . -name "__pycache__" -type d -exec rm -rf {} +
 	find . -name "*.pyc" -delete
 
@@ -245,6 +248,7 @@ restore-mlflow: ## Restore BACKUP_KEY from S3 into a separate empty RESTORE_DATA
 
 test-dev-window: platform-config
 	cd gitops && $(GITOPS_PYTHON) -m pytest -q \
+		tests/test_backend_bootstrap.py tests/test_terraform_initial_plan.py \
 		tests/test_aws_window.py tests/test_gitops_bootstrap_scope.py tests/test_publish_ecr.py \
 		tests/test_aws_security_baseline.py::test_images_are_scanned_before_they_reach_ecr \
 		tests/test_platform_bootstrap.py::test_mlflow_server_matches_the_locked_client

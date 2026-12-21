@@ -25,7 +25,12 @@ class TerraformInitialPlanTests(unittest.TestCase):
         (self.infrastructure / "main.tf").write_text(
             'terraform {\n  backend "s3" {}\n}\n', encoding="utf-8"
         )
-        for name in ("terraform.tfstate", "terraform.tfvars", "private.auto.tfvars.json"):
+        for name in (
+            "backend.hcl",
+            "terraform.tfstate",
+            "terraform.tfvars",
+            "private.auto.tfvars.json",
+        ):
             (self.infrastructure / name).write_text("must not reach the plan", encoding="utf-8")
         binary_directory = self.root / "bin"
         binary_directory.mkdir()

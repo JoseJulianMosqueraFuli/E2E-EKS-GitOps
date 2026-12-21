@@ -164,17 +164,20 @@ Cuenta y región se configuran en `gitops/platform/aws.env`, ignorado por Git, a
 Terraform; los valores de Flux van en `gitops/platform/flux.env`, también ignorado. Mantén credenciales
 y estado fuera de Git. Una instalación ArgoCD actualmente suministra una cuenta/región a sus aplicaciones.
 
-Para un operador que prepara un despliegue revisado, el bootstrap del backend crea recursos AWS y
-escribe `backend.hcl`. Revísalo antes de inicializar; `make init` no pasa ese archivo:
+Usa `make backend-preview ENV=dev` para revisar el backend S3 sin conectarte a AWS.
+La [activación](architecture/platform-runtime-config.md#terraform-state) requiere una sesión de AWS
+autorizada y los valores esperados de `AWS_ACCOUNT_ID` y `AWS_REGION`. El operador crea el bucket de
+estado y revisa el `backend.hcl` generado antes de inicializar un despliegue nuevo.
 
 ```bash
-./scripts/bootstrap-terraform-backend.sh dev "$AWS_REGION"
-terraform -chdir=infra/environments/dev init -backend-config=backend.hcl
+bash scripts/bootstrap-terraform-backend.sh dev "$AWS_REGION" --execute
+make init ENV=dev
 make plan ENV=dev
 ```
 
-Ejecuta desde la raíz con la sesión AWS correcta y `AWS_REGION` configurada. Usa migración de estado
-solo después de revisar el estado existente y su migración. Tras un apply aprobado, configura kubeconfig
+Comprueba que `aws_region` de Terraform coincida con la región elegida. Si ya hay estado, revisa su
+migración por separado. Sigue la [configuración de OIDC en dev](architecture/platform-runtime-config.md#prepare-ecr-publication-through-oidc)
+antes de publicar imágenes. Tras un apply aprobado, configura kubeconfig
 para el clúster desplegado y sigue la secuencia de bootstrap GitOps. Instala cada aplicación a través
 de su propietario; los comandos auxiliares `mlops-*` de abajo no sustituyen el bootstrap de controladores
 ni justifican aplicar el mismo recurso dos veces.
@@ -257,7 +260,8 @@ Ejecuta Make desde la raíz del repositorio. `ENV` vale `dev` por defecto; indí
 | ---------------------- | ------------------------ |
 | `make validate-terraform ENV=dev` | Inicializar sin backend y validar; no requiere credenciales AWS |
 | `make test-terraform-plan ENV=dev` | Alias de validación; no genera un plan |
-| `make init ENV=dev`    | Inicializar Terraform; para el primer arranque usa el comando con `-backend-config` de arriba |
+| `make backend-preview ENV=dev` | Previsualizar el backend sin conectarse a AWS |
+| `make init ENV=dev`    | Inicializar Terraform con el archivo `backend.hcl` revisado |
 | `make plan ENV=dev`    | Ver cambios planificados |
 | `make apply ENV=dev`   | Aplicar cambios          |
 | `make destroy ENV=dev` | Destruir infraestructura |

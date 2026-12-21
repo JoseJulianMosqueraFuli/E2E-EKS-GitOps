@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -13,7 +14,10 @@ ROOT = Path(__file__).resolve().parents[2]
 with patch.object(sys, "path", [str(ROOT), *sys.path]):
     from gitops.scripts import publish_ecr
 
-JOB = yaml.safe_load((ROOT / ".github/workflows/publish-ecr.yml").read_text())["jobs"]["publish"]
+WORKFLOW = yaml.safe_load((ROOT / ".github/workflows/publish-ecr.yml").read_text())
+JOB = WORKFLOW["jobs"]["publish"]
+VALIDATE = next(s for s in JOB["steps"] if s.get("name") == "Validate release inputs")
+ROLE = "arn:aws:iam::111111111111:role/mlops-dev-ecr-publisher"
 SERVER, SERVER_VERSION = JOB["env"]["MLFLOW_IMAGE"].split(":")
 MLFLOW = f"mlops-dev-{SERVER}"
 TRAINER = "mlops-dev-trainer"
@@ -226,6 +230,114 @@ def test_only_manual_dev_releases(
     with pytest.raises(SystemExit):
         prepare()
     assert not registry.pulls and not registry.writes
+
+
+def test_only_manual_main_job_can_request_dev_credentials() -> None:
+    triggers = WORKFLOW.get("on", WORKFLOW.get(True))
+    assert set(triggers) == {"workflow_dispatch"}
+    assert triggers["workflow_dispatch"]["inputs"]["environment"]["options"] == ["dev"]
+    assert WORKFLOW["permissions"] == {"contents": "read"}
+    assert JOB["if"] == "github.ref == 'refs/heads/main' && inputs.environment == 'dev'"
+    assert JOB["environment"] == "dev"
+    assert JOB["permissions"] == {"contents": "read", "id-token": "write"}
+    steps = JOB["steps"]
+    actions = {s["uses"].split("@")[0]: s for s in steps if "uses" in s}
+    assert actions["actions/checkout"]["with"]["persist-credentials"] is False
+    credentials = actions["aws-actions/configure-aws-credentials"]
+    assert steps.index(VALIDATE) < steps.index(credentials)
+    inputs = credentials["with"]
+    assert VALIDATE["env"]["ROLE"] == inputs["role-to-assume"] == "${{ vars.AWS_ROLE_ARN }}"
+    assert VALIDATE["env"]["REGION"] == inputs["aws-region"] == "${{ vars.AWS_REGION }}"
+
+
+@pytest.mark.parametrize(
+    "role,region,valid",
+    [
+        (ROLE, "us-east-1", True),
+        (ROLE, "ap-southeast-2", True),
+        (ROLE, "", False),
+        (ROLE, "invalid", False),
+        ("", "us-east-1", False),
+        (ROLE.replace(":role/", ":user/"), "us-east-1", False),
+        (ROLE.replace("1111", "abcd"), "us-east-1", False),
+        (ROLE.replace("1", "", 1), "us-east-1", False),
+        (ROLE.replace("1", "0"), "us-east-1", False),
+        (ROLE.replace("dev", "staging"), "us-east-1", False),
+        (ROLE.replace("ecr-publisher", "other"), "us-east-1", False),
+    ],
+)
+def test_release_inputs_before_aws_login(role: str, region: str, valid: bool) -> None:
+    env = {"ROLE": role, "REGION": region, "PLATFORM_VERSION": VERSION, "DEPLOY_ENV": "dev"}
+    result = subprocess.run(
+        ["bash", "-eo", "pipefail", "-c", VALIDATE["run"]], env=env, capture_output=True, text=True
+    )
+    assert result.returncode == (0 if valid else 1), result.stdout + result.stderr
+
+
+def terraform_block(path: str, header: str) -> str:
+    text = (ROOT / "infra" / path / "main.tf").read_text()
+    return " ".join(text.split(header + " {", 1)[1].split("\n}", 1)[0].split())
+
+
+def test_publisher_trust_requires_github_audience_environment_and_branch() -> None:
+    provider = terraform_block(
+        "modules/ecr-publisher", 'resource "aws_iam_openid_connect_provider" "github"'
+    )
+    assert 'url = "https://token.actions.githubusercontent.com"' in provider
+    assert 'client_id_list = ["sts.amazonaws.com"]' in provider
+    role = terraform_block("modules/ecr-publisher", 'resource "aws_iam_role" "publisher"')
+    assert "assume_role_policy = data.aws_iam_policy_document.trust.json" in role
+    assert (
+        "var.oidc_provider_arn == null || var.oidc_provider_arn == local.account_provider_arn"
+        in role
+    )
+    trust = terraform_block("modules/ecr-publisher", 'data "aws_iam_policy_document" "trust"')
+    assert trust.count("statement {") == 1
+    assert 'actions = ["sts:AssumeRoleWithWebIdentity"]' in trust
+    assert 'principals { type = "Federated" identifiers = [local.provider_arn] }' in trust
+    claims = {
+        "aud": "sts.amazonaws.com",
+        "sub": "repo:${var.repository}:environment:${var.environment}",
+        "ref": "refs/heads/main",
+    }
+    for claim, value in claims.items():
+        assert (
+            'condition { test = "StringEquals" '
+            f'variable = "token.actions.githubusercontent.com:{claim}" '
+            f'values = ["{value}"] }}'
+        ) in trust
+
+
+def test_publisher_permissions_are_scoped_to_the_image_repositories() -> None:
+    policy = terraform_block("modules/ecr-publisher", 'data "aws_iam_policy_document" "publish"')
+    statements = re.findall(r"statement \{ actions = (\[.*?\]) resources = (.*?) \}", policy)
+    assert policy.count("statement {") == len(statements) == 2
+    assert {scope: set(json.loads(actions)) for actions, scope in statements} == {
+        '["*"]': {"ecr:GetAuthorizationToken"},
+        "var.repository_arns": {
+            "ecr:BatchCheckLayerAvailability",
+            "ecr:InitiateLayerUpload",
+            "ecr:UploadLayerPart",
+            "ecr:CompleteLayerUpload",
+            "ecr:PutImage",
+            "ecr:BatchGetImage",
+            "ecr:GetDownloadUrlForLayer",
+        },
+    }
+
+
+@pytest.mark.parametrize("environment", ["dev", "staging", "prod"])
+def test_publisher_uses_only_the_three_platform_repositories(environment: str) -> None:
+    block = terraform_block(f"environments/{environment}", 'module "ecr_publisher"')
+    assert 'source = "../../modules/ecr-publisher"' in block
+    assert f'environment = "{environment}"' in block
+    assert "repository = var.github_repository" in block
+    assert "oidc_provider_arn = var.github_oidc_provider_arn" in block
+    assert f"create_oidc_provider = {'true' if environment == 'dev' else 'false'}" in block
+    assert (
+        'repository_arns = [for name in ["trainer", "mlflow_server", "monitoring"] '
+        ": module.ecr.repository_arns[name]]"
+    ) in block
 
 
 def test_trivy_scans_each_commit_tag_even_when_reusing_images() -> None:

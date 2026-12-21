@@ -123,12 +123,8 @@ This document lists all **CRITICAL** and **HIGH** severity findings identified d
 - **Files**: `infra/environments/*/main.tf`
 - **Issue**: The environment roots, including `account`, declare an unconfigured S3 backend (`backend "s3" {}`); no remote state exists yet.
 - **Impact**: Risk of state file loss, no state locking, no collaboration safety.
-- **Fix** (requires the AWS account):
-  1. Authenticate the AWS CLI.
-  2. Run `./scripts/bootstrap-terraform-backend.sh <env> "$AWS_REGION"`. It creates the state bucket and writes the ignored `infra/environments/<env>/backend.hcl`.
-  3. Review `backend.hcl`, then run `terraform -chdir=infra/environments/<env> init -backend-config=backend.hcl`.
-  4. Add `-migrate-state` only when local state already exists and the migration was reviewed.
-- **Status**: Procedure implemented (state locking with `use_lockfile`); pending its first run against the account. Updated 2026-11-11: the earlier steps referred to a commented backend block that no longer exists.
+- **Fix**. Preview with `make backend-preview ENV=dev`. The operator follows the [S3 activation procedure](../architecture/platform-runtime-config.md#terraform-state) for each root. Review existing state and backups before any migration.
+- **Status**. Offline tests cover account checks, safe retries, configuration conflicts and preservation of local state. Remote initialization and verification of locking with `use_lockfile` remain open.
 - **Owner**: Infrastructure Team
 
 ---
@@ -148,7 +144,7 @@ This document lists all **CRITICAL** and **HIGH** severity findings identified d
 ### HIGH-003: Unrestricted Node Egress — REOPENED
 
 - **File**: `infra/modules/vpc/main.tf` (`aws_security_group.eks_nodes`), `infra/modules/eks/main.tf`
-- **Issue**: `node_egress_cidrs` defaulted to `["0.0.0.0/0"]` in dev/staging. The 2026-07-13 fix restricts
+- **Issue**: `node_egress_cidrs` allowed the full IPv4 range by default in dev/staging. The 2026-07-13 fix restricts
   the `eks_nodes` security group to `[var.vpc_cidr]`, but no node uses that group: the cluster `vpc_config`
   sets no `security_group_ids` and the managed node group has no launch template, so nodes receive the
   EKS-created cluster security group, which allows all outbound traffic.
