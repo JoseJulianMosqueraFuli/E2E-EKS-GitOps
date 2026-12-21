@@ -57,8 +57,9 @@ existing dev root.
 `workload_identity` modules and the Glue catalog, whose crawlers run on a daily schedule and would bill
 between windows. With `false` only KMS, S3, ECR and the ECR publisher remain.
 `scripts/aws-window.sh` drives the cycle: `foundation` before the first window, `up` and `down` around
-each window, and `report` for billable leftovers. Without `--execute` (`EXECUTE=1` in `make`) it only
-prints the steps. Staging and prod keep their single root: they are long-lived by design.
+each window, and `report` for billable leftovers. Without `--execute` (`EXECUTE=1` in `make`),
+the three lifecycle commands only print the steps. The explicit report always performs live reads.
+Staging and prod keep their single root because they are long-lived by design.
 
 **Consequences.** Images are published once, before a window, and `down` does not touch buckets or ECR.
 Between windows the state, the KMS key, the buckets and ECR stay in the account; that monthly cost
@@ -85,6 +86,30 @@ reuse the same KMS key.
 None of these resources are created by validation. Secrets Manager database/gateway values must also
 exist before External Secrets can populate the Kubernetes Secrets.
 
+### Retrying a dev ECR publication
+
+The manual [publisher](../../.github/workflows/publish-ecr.yml) checks the version and
+`sha-<commit>` tags in all three repositories. The [release script](../../gitops/scripts/publish_ecr.py)
+uses `BatchGetImage` with the existing OIDC role. Only `ImageNotFound` counts as a missing tag.
+An existing image is pulled by digest. Trainer and monitoring must match the Git revision.
+The MLflow server can be shared across platform releases when its version and the fingerprint
+of `Dockerfile.mlflow-server` and `src/pipelines/mlflow_bootstrap.py` match.
+
+All three images pass through Trivy, including reused images. Before writing, the publisher checks
+the resolved digests again. New images are pushed under their commit tag. The missing alias is
+created from the [same manifest](https://docs.aws.amazon.com/AmazonECR/latest/userguide/image-retag.html)
+with `PutImage`. Both tags must resolve to the same digest. The job logs that digest for each image.
+
+If a publication stops partway through, retry the same Git commit and platform version. Publication
+across repositories is not atomic. A completed retry writes nothing when all six tags match.
+Conflicting tags or missing provenance labels stop publication. Use a new platform version for
+trainer or monitoring changes. A changed MLflow build requires a new immutable server version
+aligned with its lock and manifests. Bumping only the platform version cannot replace that image.
+
+Run `make test-dev-window` at the repository root to exercise publication, window previews and
+bootstrap checks offline. The tests simulate Docker, ECR, Terraform and kubectl. Real OIDC access
+and registry behavior remain to be verified.
+
 ## Bootstrap sequence
 
 After the cloud configuration is reviewed and applied by the operator:
@@ -98,8 +123,15 @@ After the cloud configuration is reviewed and applied by the operator:
 4. Run `FLUX_CONFIG_FILE=gitops/platform/flux.env ENVIRONMENT=dev gitops/scripts/install-gitops-controllers.sh reconcile`.
    Flux reads `platform-runtime-config` for addons, networking and security. Each resource tree has one
    owner; child Flux Kustomizations reconcile actual `gitops/infrastructure/...` paths.
-5. Register the environment cluster in ArgoCD, publish dev images and verify application health before
-   starting a fault.
+5. With the images and secrets available, run
+   `ENVIRONMENT=dev gitops/scripts/install-gitops-controllers.sh applications`.
+   Dev waits for the four Flux layers and checks that `gp3` exists before enabling the five
+   applications on the local cluster. Verify application health separately before starting a fault.
+
+Preview the three lifecycle commands offline with
+`make window-foundation window-up window-down EXECUTE=0`. The preview uses the default cluster
+name and prints the cleanup and reporting steps. The separate `make window-report` target
+queries Terraform and AWS even when `EXECUTE` is unset.
 
 In dev, `make window-up EXECUTE=1` runs these steps: it applies with `cluster_enabled=true`, writes
 `aws.env` and `flux.env` from the Terraform outputs (keeping capacity values from an existing
@@ -114,12 +146,10 @@ even when the application step fails. If the cluster does not answer, it skips t
 still tears down the cluster, so billing stops. `.github/workflows/e2e-kind-bootstrap.yml`
 rehearses the Flux layers and the ArgoCD application generation on kind (backlog #101).
 
-This sequence has not run yet. The static audit of 2026-11-11 found blockers in it: dev follows a
-`develop` branch that does not exist on origin (backlog #84); the ArgoCD Ingress keeps unresolved
-`${...}` values, which stops step 2 and the Flux `infrastructure-controllers` layer (#85); and no command
-or manifest performs the cluster registration in step 5 (#86). The applications then need a `gp3`
-StorageClass (#87, declared in `addons/storage-classes` since 2026-11-12), no Prometheus Operator kinds (#88), an S3 policy that accepts uploads without the SSE
-header (#89) and one owner for the `mlflow` NetworkPolicies (#90).
+Dev follows `main` and excludes the optional ArgoCD Ingress. The bootstrap overlay selects
+`https://kubernetes.default.svc`. The [kind rehearsal](https://github.com/JoseJulianMosqueraFuli/E2E-EKS-GitOps/actions/runs/50425607480)
+checked layer readiness and application rendering. EKS access, S3 uploads and communication
+under enforced NetworkPolicies still require a dev window.
 
 The Terraform roots declare an unconfigured S3 backend. Local checks use `init -backend=false`.
 `scripts/bootstrap-terraform-backend.sh <env> "$AWS_REGION"` creates an account/region-specific state

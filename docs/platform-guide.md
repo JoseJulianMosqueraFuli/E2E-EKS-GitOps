@@ -156,7 +156,7 @@ defines the sequence and the values exchanged between layers.
 | Configure remote state, environment variables and capacity | HIGH-001, #92; [runtime contract](architecture/platform-runtime-config.md#bootstrap-sequence) |
 | Review add-on compatibility, EBS CSI ownership and node egress | #66/#67, HIGH-003 |
 | Supply account/region, IRSA roles, buckets and database/gateway secrets | #48–#51; [platform configuration](../gitops/platform/README.md) |
-| Publish dev images to ECR through OIDC | #55/#91; `publish-ecr.yml` exists, first publication and repeatability need verification |
+| Publish dev images to ECR through OIDC | #55/#91. Verify a first publication and [retry with immutable tags](architecture/platform-runtime-config.md#retrying-a-dev-ecr-publication) in dev. |
 | Resolve branch, Ingress, cluster registration, storage, CRD, S3 and policy blockers | #84–#90; [GitOps setup](../gitops/SETUP.md) |
 
 Account and region belong in the ignored `gitops/platform/aws.env`, generated from Terraform outputs;
@@ -183,7 +183,9 @@ replacement for controller bootstrap or a reason to apply the same resource twic
 Dev runs in short windows. The foundation (KMS, S3, ECR and the publisher role) is created once and kept;
 the cluster, the VPC and the Glue catalog are created and removed in each window through the `cluster_enabled`
 variable ([decision](architecture/platform-runtime-config.md#decision-persistent-dev-foundation-2026-11-12)).
-Without `EXECUTE=1` the targets only print their steps:
+Run `make test-dev-window` to test ECR retries, Flux readiness and the window commands offline.
+Use `make window-foundation window-up window-down EXECUTE=0` for a preview. The separate
+`window-report` target always queries Terraform and AWS. Only the operator runs the live commands below.
 
 ```bash
 make window-foundation EXECUTE=1   # once, before publishing the image

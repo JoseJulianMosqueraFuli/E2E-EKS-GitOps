@@ -16,6 +16,7 @@ REGION ?= us-east-1
 CI_PROVIDER ?= github
 MLOPS_TOOLS ?= mlflow,kubeflow,monitoring
 ML_PYTHON ?= poetry run python
+GITOPS_PYTHON ?= poetry run python
 NAME ?= pump-leak
 run-model serve-model: export NAME := $(NAME)
 
@@ -240,7 +241,13 @@ restore-mlflow: ## Restore BACKUP_KEY from S3 into a separate empty RESTORE_DATA
 	ENV=$(ENV) BACKUP_KEY="$(BACKUP_KEY)" RESTORE_DATABASE="$(RESTORE_DATABASE)" bash scripts/mlflow-backup.sh restore
 
 # Dev test window (dry-run unless EXECUTE=1)
-.PHONY: window-foundation window-up window-down window-report
+.PHONY: test-dev-window window-foundation window-up window-down window-report
+
+test-dev-window: platform-config
+	cd gitops && $(GITOPS_PYTHON) -m pytest -q \
+		tests/test_aws_window.py tests/test_gitops_bootstrap_scope.py tests/test_publish_ecr.py \
+		tests/test_aws_security_baseline.py::test_images_are_scanned_before_they_reach_ecr \
+		tests/test_platform_bootstrap.py::test_mlflow_server_matches_the_locked_client
 
 window-foundation: ## Keep only the persistent dev foundation: KMS, S3, ECR, ECR publisher
 	bash scripts/aws-window.sh foundation $(if $(filter 1,$(EXECUTE)),--execute)

@@ -157,7 +157,7 @@ que intercambian las capas.
 | Configurar estado remoto, variables del entorno y capacidad | HIGH-001, #92; [contrato de ejecución](architecture/platform-runtime-config.md#bootstrap-sequence) |
 | Revisar compatibilidad de add-ons, propiedad de EBS CSI y salida de nodos | #66/#67, HIGH-003 |
 | Proveer cuenta/región, roles IRSA, buckets y secretos de base de datos/gateway | #48–#51; [configuración de plataforma](../gitops/platform/README.md) |
-| Publicar imágenes dev en ECR mediante OIDC | #55/#91; `publish-ecr.yml` existe, falta verificar la primera publicación y su repetición |
+| Publicar imágenes dev en ECR mediante OIDC | #55/#91. Verificar en dev la primera publicación y el [reintento con etiquetas inmutables](architecture/platform-runtime-config.md#retrying-a-dev-ecr-publication). |
 | Resolver bloqueos de rama, Ingress, registro del clúster, almacenamiento, CRDs, S3 y políticas | #84–#90; [instalación GitOps](../gitops/SETUP.md) |
 
 Cuenta y región se configuran en `gitops/platform/aws.env`, ignorado por Git, a partir de las salidas
@@ -184,7 +184,9 @@ ni justifican aplicar el mismo recurso dos veces.
 Dev se usa en ventanas cortas. La fundación (KMS, S3, ECR y el rol publicador) se crea una vez y se
 conserva; el clúster, la VPC y el catálogo de Glue se crean y se eliminan en cada ventana con la variable
 `cluster_enabled` ([decisión](architecture/platform-runtime-config.md#decision-persistent-dev-foundation-2026-11-12)).
-Sin `EXECUTE=1` los comandos solo imprimen los pasos:
+Ejecuta `make test-dev-window` para probar los reintentos de ECR, la espera de Flux y la ventana sin conexión.
+Usa `make window-foundation window-up window-down EXECUTE=0` para ver los pasos previstos.
+`window-report` siempre consulta Terraform y AWS. Los siguientes comandos reales quedan a cargo del operador.
 
 ```bash
 make window-foundation EXECUTE=1   # una vez, antes de publicar la imagen
