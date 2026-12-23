@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -45,6 +46,44 @@ def test_review_uses_base_code_and_has_no_write_permissions() -> None:
     assert "FACTORY_BOT" in review["if"]
     assert "head.repo.full_name == github.repository" in review["if"]
     assert "trusted/scripts/factory/check_gates.py --root candidate" in json.dumps(jobs["gates"])
+
+
+@pytest.mark.parametrize(
+    ("gates", "review", "branch", "accepted"),
+    [
+        ("success", "skipped", "fix/typo", True),
+        ("success", "success", "factory/1-2-abc", True),
+        ("success", "skipped", "factory/1-2-abc", False),
+        ("success", "failure", "factory/1-2-abc", False),
+        ("success", "cancelled", "factory/1-2-abc", False),
+        ("failure", "skipped", "fix/typo", False),
+        ("failure", "success", "factory/1-2-abc", False),
+        ("cancelled", "skipped", "fix/typo", False),
+        ("", "", "fix/typo", False),
+    ],
+)
+def test_one_required_check_reports_on_every_pull_request(
+    gates: str, review: str, branch: str, accepted: bool
+) -> None:
+    jobs = yaml.safe_load((WORKFLOWS / "factory-review.yml").read_text())["jobs"]
+    verdict = jobs["verdict"]
+    assert verdict["name"] == "Factory verdict"
+    assert verdict["if"] == "always()"
+    assert set(verdict["needs"]) == set(jobs) - {"verdict"}
+    assert verdict["permissions"] == {}
+    assert "strategy" not in verdict and "environment" not in verdict
+    (step,) = verdict["steps"]
+    assert step["env"] == {
+        "GATES": "${{ needs.gates.result }}",
+        "REVIEW": "${{ needs.review.result }}",
+    }
+    result = subprocess.run(
+        ["bash", "-e", "-c", step["run"]],
+        env={"GATES": gates, "REVIEW": review, "GITHUB_HEAD_REF": branch},
+        capture_output=True,
+        timeout=15,
+    )
+    assert (result.returncode == 0) is accepted
 
 
 def test_observer_can_only_read_the_named_service_and_runs_offline(tmp_path: Path) -> None:

@@ -60,7 +60,7 @@ python3 -m scripts.factory.observe --reading ml-platform/.cache/products/demo.js
 El resultado separa hechos e hipótesis y contiene un borrador para revisión humana.
 Si falla el proveedor, se conserva el informe local y el comando termina con error.
 El JSON también se puede entregar a otro asistente, como Hermes, revisando antes las
-referencias locales. La integración implementada usa [herramientas estructuradas de Claude](https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools).
+referencias locales. La integración implementada usa [salidas estructuradas de Claude](https://platform.claude.com/docs/en/build-with-claude/structured-outputs).
 Hermes y K8sGPT quedan como integraciones opcionales, sin instalar ni configurar.
 
 ### Observador de Kubernetes
@@ -183,6 +183,7 @@ de texto. Nunca se interpretan como comandos las instrucciones del issue o de la
 4. Los [revisores](../.github/workflows/factory-review.yml) comprueban corrección,
    seguridad y cobertura por separado. Leen la especificación y el diff como datos
    desde la revisión base. Un bloqueo o una respuesta inválida hace fallar el check.
+   `Factory verdict` reúne el control de workflows y las tres revisiones en un solo check.
 5. La persona responsable compara los resultados y decide el merge. Despliegues,
    cambios en AWS, intervenciones en equipos y comunicaciones son decisiones separadas.
 
@@ -192,28 +193,41 @@ La ejecución con IA está deshabilitada mientras `FACTORY_ENABLED` no sea `true
 La validación estática de workflows funciona sin clave de IA. Antes de habilitar el
 constructor en este repositorio personal, configura los siguientes controles.
 
-- Crea la etiqueta `factory:build`. Configura `FACTORY_MODEL` con un identificador
-  de modelo específico compatible con selección forzada de herramientas.
+- Crea la etiqueta `factory:build`. Define `FACTORY_MODEL` como variable de repositorio
+  con un modelo específico que admita salidas estructuradas, como `claude-opus-5-6`.
+  Ese modelo exige retener los datos 30 días. Con retención cero, usa `claude-opus-5-5`.
 - Protege los entornos `factory-builder`, `factory-reviewers` y `factory-publisher`
-  con aprobación humana y límites de coste. Restringe constructor y publicador a la
-  rama predeterminada. Para revisores permite únicamente PR internos de la App y
-  verifica el YAML antes de liberar secretos. Los workflows de PR se leen del cambio.
+  con aprobación humana. En los planes Free, Pro y Team, los [aprobadores obligatorios](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)
+  solo están disponibles en repositorios públicos. Si hay un único mantenedor, deja
+  desactivado `Prevent self-review` para que pueda aprobar sus ejecuciones.
+- Restringe constructor y publicador a la rama predeterminada. Si limitas las ramas de
+  `factory-reviewers`, permite `refs/pull/*/merge`. Aprueba únicamente PR internos de la
+  App y verifica el YAML antes de liberar secretos. Los workflows de PR se leen del cambio.
 - Asigna claves separadas `ANTHROPIC_API_KEY` a constructor y revisores, como secretos
-  de sus respectivos entornos. La especificación, el código autorizado, las reglas,
-  pruebas y el diff se procesan externamente. Evita información sensible.
+  de sus respectivos entornos, con un límite de gasto en la consola de Anthropic. Un ciclo
+  hace cuatro llamadas y repite las tres revisiones si el PR recibe cambios o pasa a estar
+  listo. Cada llamada envía hasta 100 KB de contexto y genera hasta 16.000 tokens.
+- La especificación, el código autorizado, las reglas, pruebas y el diff se procesan
+  externamente. Evita información sensible.
 - Instala una [GitHub App limitada a este repositorio](https://github.com/actions/create-github-app-token)
   con escritura solo en Contents y Pull requests, sin bypass de protección. Define
   `FACTORY_APP_CLIENT_ID` y `FACTORY_BOT` (usuario con sufijo `[bot]`) como variables
   de repositorio. Guarda `FACTORY_APP_PRIVATE_KEY` únicamente en `factory-publisher`.
   La identidad de la App permite [ejecutar CI sobre el PR](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow).
 - En las ramas protegidas exige aprobación humana, [revisión de CODEOWNERS](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners),
-  invalidación de aprobaciones obsoletas y los checks de ML, GitOps, seguridad,
-  `Workflow integrity` y las tres revisiones de fábrica. Comprueba el nombre de cada
-  check en GitHub. El archivo [CODEOWNERS](../.github/CODEOWNERS) por sí solo asigna
-  responsables. Evita exigir aprobaciones propias imposibles si solo hay un mantenedor.
-- Activa `FACTORY_ENABLED` después de probar esos controles. Los agentes no tienen
-  una acción de merge ni credenciales para AWS. Una revisión automática favorable
-  tampoco autoriza una publicación.
+  invalidación de aprobaciones obsoletas y los checks `ML Platform Tests`,
+  `Kubernetes Validate`, `Security Scan` y `Factory verdict`. El archivo
+  [CODEOWNERS](../.github/CODEOWNERS) por sí solo asigna responsables.
+- Si hay un único mantenedor, deja desactivado `Do not allow bypassing the above settings`.
+  GitHub impide aprobar un PR propio. La [protección de ramas](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches)
+  no se aplica por defecto a los administradores, y la App no debe serlo.
+- No exijas por separado `Factory / correctness`, `Factory / security` ni `Factory / tests`.
+  GitHub [evalúa la condición del job antes de expandir la matriz](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax),
+  así que esos checks no se crean en un PR ajeno a la fábrica y su merge quedaría bloqueado.
+  `Factory verdict` se ejecuta en todos los PR y exige las tres revisiones en `factory/*`.
+- Define la variable de repositorio `FACTORY_ENABLED` con el valor `true` después de
+  probar esos controles. Los agentes no tienen una acción de merge ni credenciales para
+  AWS. Una revisión automática favorable tampoco autoriza una publicación.
 
 ## Pruebas locales
 

@@ -71,3 +71,21 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           FACTORY_MODEL: ${{ vars.FACTORY_MODEL }}
         run: python3 -m scripts.factory.flow "$ROLE"
+
+  verdict:
+    name: Factory verdict
+    needs: [gates, review]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Require the gates and, on factory branches, every review
+        env:
+          GATES: ${{ needs.gates.result }}
+          REVIEW: ${{ needs.review.result }}
+        run: |
+          if [[ "$GITHUB_HEAD_REF" == factory/* ]]; then EXPECTED=success; else EXPECTED=skipped; fi
+          echo "gates=$GATES review=$REVIEW expected_review=$EXPECTED"
+          test "$GATES" = success
+          test "$REVIEW" = "$EXPECTED"
