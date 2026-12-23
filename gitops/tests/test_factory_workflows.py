@@ -1,4 +1,7 @@
+import base64
 import json
+import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -13,6 +16,25 @@ OBSERVER = ROOT / "gitops/applications/apps/model-serving/overlays/dev-observer"
 
 with patch.object(sys, "path", [str(ROOT), *sys.path]):
     from scripts.factory import flow
+
+GITHUB_API = r"""#!/usr/bin/env bash
+set -euo pipefail
+echo "$*" >> "$CALLS"
+case "${2#repos/acme/pump/}" in
+  issues/7) jq .issue "$GITHUB_EVENT_PATH" ;;
+  commits/main) echo "$REMOTE_BASE" ;;
+  git/trees)
+    export GIT_INDEX_FILE="$RUNNER_TEMP/remote-index"
+    git read-tree "$(jq -r .base_tree "$4")"
+    jq -c '.tree[]' "$4" | while read -r ENTRY; do
+      BLOB=$(jq -j '.content + env.ALTERED' <<< "$ENTRY" | git hash-object -w --stdin)
+      git update-index --add --cacheinfo "$(jq -r '.mode + ",'"$BLOB"'," + .path' <<< "$ENTRY")"
+    done
+    git write-tree ;;
+  git/commits)
+    jq -n '{sha: ("c" * 40), verification: {reason: env.SIGNATURE}}' | jq -r "${@: -1}" ;;
+esac
+"""
 
 
 def test_factory_issue_labels_and_verification_match_the_parser() -> None:
@@ -34,6 +56,104 @@ def test_factory_issue_labels_and_verification_match_the_parser() -> None:
     assert "gh pr create --draft" in json.dumps(jobs["publish"])
     for job in jobs.values():
         assert job["steps"][0]["with"]["persist-credentials"] is False
+
+
+@pytest.mark.parametrize(
+    ("signature", "altered", "base_moved", "published"),
+    [
+        ("valid", "", False, True),
+        ("unsigned", "", False, False),
+        ("valid", "altered", False, False),
+        ("valid", "", True, False),
+    ],
+)
+def test_publisher_only_opens_a_pull_request_for_the_signed_verified_tree(
+    tmp_path: Path, signature: str, altered: str, base_moved: bool, published: bool
+) -> None:
+    repo, tools, temp = (tmp_path / name for name in ("repo", "tools", "temp"))
+    for directory in (tools, temp, repo / "products/pump-leak"):
+        directory.mkdir(parents=True)
+    (tools / "gh").write_text(GITHUB_API)
+    (tools / "gh").chmod(0o755)
+    shutil.copytree(
+        ROOT / "scripts/factory",
+        repo / "scripts/factory",
+        ignore=shutil.ignore_patterns("__pycache__"),
+    )
+    model, module = "products/pump-leak/model.yaml", "ml-platform/src/models/leak.py"
+    (repo / model).write_text("limit: 0.5\n")
+    for package in ("models", "data"):
+        (repo / "ml-platform/src" / package).mkdir(parents=True)
+        (repo / "ml-platform/src" / package / "__init__.py").touch()
+    env = {
+        "PATH": os.pathsep.join([str(tools), str(Path(sys.executable).parent), os.environ["PATH"]]),
+        "HOME": str(tmp_path),
+        "PYTHONDONTWRITEBYTECODE": "1",
+    }
+
+    def git(*args: str) -> str:
+        identity = ("-c", "user.name=test", "-c", "user.email=test@example.com")
+        return subprocess.check_output(["git", *identity, *args], cwd=repo, env=env, text=True)
+
+    git("init", "-q")
+    git("add", ".")
+    git("commit", "-qm", "base")
+    base = git("rev-parse", "HEAD").strip()
+    answers = ("Ajustar el corte", f"{model}\n{module}", "Corte nuevo", "make test-products")
+    issue = {
+        "number": 7,
+        "state": "open",
+        "body": "\n\n".join(f"### {k}\n\n{v}" for k, v in zip(flow.HEADINGS, answers)),
+        "labels": [{"name": "factory:build"}],
+    }
+    edits = [
+        {"path": model, "old": "0.5", "new": "0.6  # revisión"},
+        {"path": module, "old": "", "new": "LIMIT = 1\n"},
+    ]
+    (temp / "event.json").write_text(json.dumps({"issue": issue}))
+    env |= {
+        "ALTERED": altered,
+        "BASE": "main",
+        "BOT": "factory[bot]",
+        "BRANCH": "factory/7-1-abc",
+        "CALLS": str(temp / "calls"),
+        "EXPECTED_BOT": "factory[bot]",
+        "FACTORY_ISSUE": str(temp / "spec.json"),
+        "GITHUB_EVENT_PATH": str(temp / "event.json"),
+        "GITHUB_REPOSITORY": "acme/pump",
+        "GITHUB_RUN_ID": "1",
+        "GITHUB_SERVER_URL": "https://github.com",
+        "GITHUB_SHA": base,
+        "ISSUE": "7",
+        "PROPOSAL": base64.b64encode(json.dumps(edits).encode()).decode(),
+        "REMOTE_BASE": "0" * 40 if base_moved else base,
+        "RUNNER_TEMP": str(temp),
+        "SIGNATURE": signature,
+    }
+    publish = yaml.safe_load((WORKFLOWS / "factory-build.yml").read_text())["jobs"]["publish"]
+    prepare, submit = [step["run"] for step in publish["steps"] if "run" in step]
+    subprocess.run(["bash", "-e", "-c", prepare], cwd=repo, env=env, check=True, timeout=30)
+    result = subprocess.run(
+        ["bash", "-e", "-c", submit],
+        cwd=repo,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert (result.returncode == 0) is published, result.stderr
+    calls = (temp / "calls").read_text().splitlines()
+    if not published:
+        assert not any("git/refs" in call or call.startswith("pr ") for call in calls)
+        return
+    commit, ref, pull_request = calls[-3:]
+    tree = commit.split("tree=")[1].split()[0]
+    assert f"parents[]={base}" in commit
+    assert "author" not in commit and "committer" not in commit
+    assert ref.endswith(f"-f ref=refs/heads/factory/7-1-abc -f sha={'c' * 40} --silent")
+    assert pull_request.startswith("pr create --draft --base main --head factory/7-1-abc")
+    assert git("diff", "--name-only", base, tree).split() == [module, model]
+    assert git("show", f"{tree}:{model}") == "limit: 0.6  # revisión\n"
 
 
 def test_review_uses_base_code_and_has_no_write_permissions() -> None:

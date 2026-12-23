@@ -179,7 +179,9 @@ de texto. Nunca se interpretan como comandos las instrucciones del issue o de la
    y ejecuta `make validate-python`, `make test-unit` y `make test-products`.
 3. El publicador reconstruye las mismas ediciones en una copia limpia. Verifica el
    estado, etiqueta y texto del issue y la revisión base antes de publicar un borrador
-   con una GitHub App. Si cambió el alcance, vuelve a autorizar el issue.
+   con una GitHub App. Si cambió el alcance, vuelve a autorizar el issue. El commit se
+   crea por API para que GitHub [lo firme](https://docs.github.com/en/authentication/managing-commit-signature-verification/about-commit-signature-verification).
+   Si el árbol difiere del verificado o falta la firma, termina sin crear la rama.
 4. Los [revisores](../.github/workflows/factory-review.yml) comprueban corrección,
    seguridad y cobertura por separado. Leen la especificación y el diff como datos
    desde la revisión base. Un bloqueo o una respuesta inválida hace fallar el check.
@@ -196,8 +198,10 @@ constructor en este repositorio personal, configura los siguientes controles.
 - Crea la etiqueta `factory:build`. Define `FACTORY_MODEL` como variable de repositorio
   con un modelo específico que admita salidas estructuradas, como `claude-opus-5-6`.
   Ese modelo exige retener los datos 30 días. Con retención cero, usa `claude-opus-5-5`.
-- Protege los entornos `factory-builder`, `factory-reviewers` y `factory-publisher`
-  con aprobación humana. En los planes Free, Pro y Team, los [aprobadores obligatorios](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)
+- Crea los entornos `factory-builder`, `factory-reviewers` y `factory-publisher` con
+  aprobación humana antes de activar la fábrica. Si un workflow usa un entorno que no
+  existe, GitHub [lo crea sin reglas de protección](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments).
+  En los planes Free, Pro y Team, los [aprobadores obligatorios](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)
   solo están disponibles en repositorios públicos. Si hay un único mantenedor, deja
   desactivado `Prevent self-review` para que pueda aprobar sus ejecuciones.
 - Restringe constructor y publicador a la rama predeterminada. Si limitas las ramas de
@@ -214,13 +218,19 @@ constructor en este repositorio personal, configura los siguientes controles.
   `FACTORY_APP_CLIENT_ID` y `FACTORY_BOT` (usuario con sufijo `[bot]`) como variables
   de repositorio. Guarda `FACTORY_APP_PRIVATE_KEY` únicamente en `factory-publisher`.
   La identidad de la App permite [ejecutar CI sobre el PR](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow).
-- En las ramas protegidas exige aprobación humana, [revisión de CODEOWNERS](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners),
-  invalidación de aprobaciones obsoletas y los checks `ML Platform Tests`,
-  `Kubernetes Validate`, `Security Scan` y `Factory verdict`. El archivo
+- En el ruleset `main` conserva el PR obligatorio, el historial lineal y los
+  [commits firmados](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets).
+  Añade los checks obligatorios `ML Platform Tests`, `Kubernetes Validate`, `Security Scan`
+  y `Factory verdict`. Integra los PR con `Squash and merge`, el único método de la web
+  de GitHub compatible con esas reglas.
+- Exige también una aprobación, [revisión de CODEOWNERS](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners)
+  e invalidación de aprobaciones obsoletas. A la App le basta con [escritura en Contents](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps)
+  para integrar un PR, y esa aprobación es lo que se lo impide. El archivo
   [CODEOWNERS](../.github/CODEOWNERS) por sí solo asigna responsables.
-- Si hay un único mantenedor, deja desactivado `Do not allow bypassing the above settings`.
-  GitHub impide aprobar un PR propio. La [protección de ramas](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches)
-  no se aplica por defecto a los administradores, y la App no debe serlo.
+- Si hay un único mantenedor, define esa aprobación en un segundo ruleset y permite que
+  el rol de administrador [lo omita](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/creating-rulesets-for-a-repository)
+  con `For pull requests only`. GitHub impide aprobar un PR propio. Los checks y las firmas
+  del primer ruleset se siguen exigiendo. No añadas la App a ninguna lista de bypass.
 - No exijas por separado `Factory / correctness`, `Factory / security` ni `Factory / tests`.
   GitHub [evalúa la condición del job antes de expandir la matriz](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax),
   así que esos checks no se crean en un PR ajeno a la fábrica y su merge quedaría bloqueado.
