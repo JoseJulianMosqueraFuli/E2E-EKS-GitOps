@@ -81,14 +81,6 @@ def calls(env):
     return path.read_text().splitlines() if path.exists() else []
 
 
-def mutating(lines):
-    return [
-        line
-        for line in lines
-        if " apply" in line or " delete" in line or line.startswith("installer")
-    ]
-
-
 def test_unknown_command_is_rejected(tmp_path):
     root, env = make_root(tmp_path)
     assert window(root, env, "destroy").returncode == 2
@@ -96,11 +88,11 @@ def test_unknown_command_is_rejected(tmp_path):
 
 
 @pytest.mark.parametrize("command", ["foundation", "up", "down"])
-def test_dry_run_never_mutates(tmp_path, command):
+def test_dry_run_never_calls_providers(tmp_path: Path, command: str) -> None:
     root, env = make_root(tmp_path)
     result = window(root, env, command)
     assert result.returncode == 0, result.stderr
-    assert mutating(calls(env)) == []
+    assert calls(env) == []
     assert "dry-run:" in result.stdout
 
 
@@ -111,7 +103,28 @@ def test_dry_run_down_orders_cleanup_before_the_cluster_teardown(tmp_path):
     assert joined.index("delete applicationset") < joined.index("delete pvc")
     assert joined.index("delete pvc") < joined.index("cluster_enabled=false")
     assert joined.index("cluster_enabled=false") < joined.index("delete-log-group")
+    assert joined.index("delete-log-group") < joined.index("report ")
+    assert "delete pvc --all --all-namespaces" in joined
+    assert "--region AWS_REGION" in joined
     assert "/aws/eks/mlops-dev-cluster/cluster" in joined
+
+
+def test_explicit_report_only_reads_terraform_outputs_and_aws(tmp_path: Path) -> None:
+    root, env = make_root(tmp_path)
+    result = window(root, env, "report")
+    assert result.returncode == 0, result.stderr
+    lines = calls(env)
+    assert [line.split()[2:] for line in lines[:2]] == [
+        ["output", "-json", "platform_config"],
+        ["output", "-json", "flux_runtime_config"],
+    ]
+    assert [line.split()[:3] for line in lines[2:]] == [
+        ["aws", "eks", "describe-cluster"],
+        ["aws", "ec2", "describe-volumes"],
+        ["aws", "ec2", "describe-nat-gateways"],
+        ["aws", "ec2", "describe-addresses"],
+        ["aws", "logs", "describe-log-groups"],
+    ]
 
 
 def test_up_writes_platform_config_from_terraform_outputs(tmp_path):
@@ -137,6 +150,7 @@ def test_down_still_tears_down_the_cluster_when_kubernetes_is_unreachable(tmp_pa
     assert not any(line.startswith("kubectl") and " delete" in line for line in lines)
     assert any("apply -var cluster_enabled=false" in line for line in lines)
     assert any("logs delete-log-group" in line for line in lines)
+    assert lines[-1].startswith("aws logs describe-log-groups ")
     assert "Kubernetes cleanup incomplete" in Path(env["WINDOW_LOG"]).read_text()
 
 

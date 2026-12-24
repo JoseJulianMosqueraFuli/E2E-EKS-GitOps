@@ -65,13 +65,8 @@ patches:
           branch: "${REF}"
 EOF
 kc apply -k "$overlay"
-for layer in infrastructure-controllers infrastructure-security infrastructure-addons infrastructure-networking; do
-  log "wait for Flux layer ${layer}"
-  kc -n flux-system wait --for=condition=Ready "kustomization/${layer}" --timeout=900s
-done
-kc get storageclass gp3
 
-log "generate the dev ArgoCD applications from ${REF}"
+log "wait for dev Flux layers and generate ArgoCD applications from ${REF}"
 ENVIRONMENT=dev KUBE_CONTEXT="$CONTEXT" bash "$INSTALLER" applications
 kc -n argocd patch applicationset mlops-applications --type json -p \
   "[{\"op\":\"replace\",\"path\":\"/spec/generators/0/matrix/generators/1/list/elements/0/branch\",\"value\":\"${REF}\"}]"

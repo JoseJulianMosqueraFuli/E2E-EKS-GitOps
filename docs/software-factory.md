@@ -7,6 +7,24 @@ con controles de calidad. Para investigar un incidente, el observador reúne evi
 del software y del equipo y prepara una explicación. El operador decide qué comunicar,
 si debe solicitar mantenimiento y si corresponde abrir otro issue.
 
+## Ensayar la primera orden en local
+
+Ejecuta `make factory-cycle` desde la raíz con los entornos de Poetry de GitOps y ML
+preparados. El comando ejecuta los controles de la fábrica y `make test-products`.
+Después lee la [orden de mantenimiento](../products/pump-leak/factory-issue.md) con el
+mismo analizador de issues de GitHub. Aplica una propuesta fija en una copia temporal
+de `model.yaml` y compara el modelo actual con un candidato que usa `class_weight: balanced`.
+No necesita tokens ni publica un PR. Las pruebas del constructor y de los tres revisores
+usan respuestas simuladas. El entrenamiento, la evaluación y el registro en MLflow son reales.
+
+El informe `.cache/factory/cycle.json` conserva la huella de la orden, el parche, la
+versión base de Git y las métricas de ambos modelos. Se exige que una tercera ejecución
+con mejora mínima de 0,01 falle y que el servicio conserve el segundo campeón y devuelva
+las señales 0 y 1. La comprobación HTTP usa el cliente de prueba de FastAPI.
+La base de MLflow se elimina al terminar. El producto original y su registro persistente
+quedan intactos. Un empate de sensibilidad en estos ciclos históricos no demuestra
+que el cambio reduzca las fugas omitidas en otra máquina.
+
 ## Investigar una señal
 
 Empieza con `make demo-factory` desde la raíz. El [ejercicio de la bomba](../products/README.md)
@@ -60,7 +78,7 @@ python3 -m scripts.factory.observe --reading ml-platform/.cache/products/demo.js
 El resultado separa hechos e hipótesis y contiene un borrador para revisión humana.
 Si falla el proveedor, se conserva el informe local y el comando termina con error.
 El JSON también se puede entregar a otro asistente, como Hermes, revisando antes las
-referencias locales. La integración implementada usa [herramientas estructuradas de Claude](https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools).
+referencias locales. La integración implementada usa [salidas estructuradas de Claude](https://platform.claude.com/docs/en/build-with-claude/structured-outputs).
 Hermes y K8sGPT quedan como integraciones opcionales, sin instalar ni configurar.
 
 ### Observador de Kubernetes
@@ -105,6 +123,11 @@ Si falla, la anotación de Actions identifica la etapa. Revisa `pump-leak/pods.t
 para consultar el estado de los pods y el motivo de terminación, incluso si no se generó
 `training.json`. Los pasos siguientes guardan `observer.json` y `cycles.json`.
 No hacen falta credenciales de AWS ni de IA.
+
+Si falla el trabajo de kind, `Factory / kind failure diagnosis` escribe en el resumen de
+Actions qué etapa revisar y dónde buscar evidencia. Solo consume resultados de pasos y
+la etapa declarada por el ensayo de la bomba. El job carece de permisos, no lee logs ni
+envía datos al cliente. El fallo original sigue bloqueando el workflow.
 
 La prueba de kind queda fuera del ApplicationSet. Dev sigue declarando `default-model`.
 La activación de `pump-leak` en dev y la comprobación de Argo CD están pendientes en
@@ -178,11 +201,16 @@ de texto. Nunca se interpretan como comandos las instrucciones del issue o de la
 2. Otro runner sin claves del proveedor ni permisos de publicación aplica la propuesta
    y ejecuta `make validate-python`, `make test-unit` y `make test-products`.
 3. El publicador reconstruye las mismas ediciones en una copia limpia. Verifica el
-   estado, etiqueta y texto del issue y la revisión base antes de publicar un borrador
-   con una GitHub App. Si cambió el alcance, vuelve a autorizar el issue.
+   estado, etiqueta y texto del issue, la revisión base y el identificador del árbol Git
+   que pasó las pruebas antes de publicar un borrador
+   con una GitHub App. Si cambió el alcance, vuelve a autorizar el issue. El commit se
+   crea por API para que GitHub [lo firme](https://docs.github.com/en/authentication/managing-commit-signature-verification/about-commit-signature-verification).
+   Si el árbol difiere del verificado o falta la firma, termina sin crear la rama.
 4. Los [revisores](../.github/workflows/factory-review.yml) comprueban corrección,
    seguridad y cobertura por separado. Leen la especificación y el diff como datos
-   desde la revisión base. Un bloqueo o una respuesta inválida hace fallar el check.
+   desde la revisión base. Cada nueva revisión comprueba que el issue continúa abierto,
+   autorizado y sin cambios. Un bloqueo o una respuesta inválida hace fallar el check.
+   `Factory verdict` reúne el control de workflows y las tres revisiones en un solo check.
 5. La persona responsable compara los resultados y decide el merge. Despliegues,
    cambios en AWS, intervenciones en equipos y comunicaciones son decisiones separadas.
 
@@ -192,36 +220,82 @@ La ejecución con IA está deshabilitada mientras `FACTORY_ENABLED` no sea `true
 La validación estática de workflows funciona sin clave de IA. Antes de habilitar el
 constructor en este repositorio personal, configura los siguientes controles.
 
-- Crea la etiqueta `factory:build`. Configura `FACTORY_MODEL` con un identificador
-  de modelo específico compatible con selección forzada de herramientas.
-- Protege los entornos `factory-builder`, `factory-reviewers` y `factory-publisher`
-  con aprobación humana y límites de coste. Restringe constructor y publicador a la
-  rama predeterminada. Para revisores permite únicamente PR internos de la App y
-  verifica el YAML antes de liberar secretos. Los workflows de PR se leen del cambio.
+- Crea la etiqueta `factory:build`. Define `FACTORY_MODEL` como variable de repositorio
+  con un modelo específico que admita salidas estructuradas, como `claude-opus-5-6`.
+  Ese modelo exige retener los datos 30 días. Con retención cero, usa `claude-opus-5-5`.
+- Crea los entornos `factory-builder`, `factory-reviewers` y `factory-publisher` con
+  aprobación humana antes de activar la fábrica. Si un workflow usa un entorno que no
+  existe, GitHub [lo crea sin reglas de protección](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments).
+  En los planes Free, Pro y Team, los [aprobadores obligatorios](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)
+  solo están disponibles en repositorios públicos. Si hay un único mantenedor, deja
+  desactivado `Prevent self-review` para que pueda aprobar sus ejecuciones.
+- En los tres entornos desactiva `Allow administrators to bypass configured protection rules`.
+  En constructor y publicador elige `Selected branches and tags` y añade solo `main`.
+  Con `Protected branches only`, un repositorio sin protección clásica de ramas
+  [permite cualquier rama](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments), y los rulesets no cuentan como tal.
+  En `factory-reviewers` permite solo `refs/pull/*/merge`. Aprueba únicamente PR internos de la
+  App y verifica el YAML antes de liberar secretos. Los workflows de PR se leen del cambio.
 - Asigna claves separadas `ANTHROPIC_API_KEY` a constructor y revisores, como secretos
-  de sus respectivos entornos. La especificación, el código autorizado, las reglas,
-  pruebas y el diff se procesan externamente. Evita información sensible.
+  de sus respectivos entornos, con un límite de gasto en la consola de Anthropic. Un ciclo
+  hace cuatro llamadas y repite las tres revisiones si el PR recibe cambios o pasa a estar
+  listo. Cada llamada envía hasta 100 KB de contexto y genera hasta 16.000 tokens.
+  También publica una anotación `Factory usage` con el modelo y los tokens facturados,
+  aunque la respuesta se rechace.
+- La especificación, el código autorizado, las reglas, pruebas y el diff se procesan
+  externamente. Evita información sensible.
 - Instala una [GitHub App limitada a este repositorio](https://github.com/actions/create-github-app-token)
   con escritura solo en Contents y Pull requests, sin bypass de protección. Define
   `FACTORY_APP_CLIENT_ID` y `FACTORY_BOT` (usuario con sufijo `[bot]`) como variables
   de repositorio. Guarda `FACTORY_APP_PRIVATE_KEY` únicamente en `factory-publisher`.
   La identidad de la App permite [ejecutar CI sobre el PR](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow).
-- En las ramas protegidas exige aprobación humana, [revisión de CODEOWNERS](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners),
-  invalidación de aprobaciones obsoletas y los checks de ML, GitOps, seguridad,
-  `Workflow integrity` y las tres revisiones de fábrica. Comprueba el nombre de cada
-  check en GitHub. El archivo [CODEOWNERS](../.github/CODEOWNERS) por sí solo asigna
-  responsables. Evita exigir aprobaciones propias imposibles si solo hay un mantenedor.
-- Activa `FACTORY_ENABLED` después de probar esos controles. Los agentes no tienen
-  una acción de merge ni credenciales para AWS. Una revisión automática favorable
-  tampoco autoriza una publicación.
+- En el ruleset `main` conserva el PR obligatorio, el historial lineal y los
+  [commits firmados](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/available-rules-for-rulesets).
+  Añade los checks obligatorios `ML Platform Tests`, `Kubernetes Validate`, `Security Scan`
+  y `Factory verdict`. Integra los PR con `Squash and merge`, el único método de la web
+  de GitHub compatible con esas reglas.
+- Exige también una aprobación, [revisión de CODEOWNERS](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners)
+  e invalidación de aprobaciones obsoletas. A la App le basta con [escritura en Contents](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps)
+  para integrar un PR, y esa aprobación es lo que se lo impide. El archivo
+  [CODEOWNERS](../.github/CODEOWNERS) por sí solo asigna responsables.
+- Si hay un único mantenedor, define esa aprobación en un segundo ruleset y permite que
+  el rol de administrador [lo omita](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/creating-rulesets-for-a-repository)
+  con `For pull requests only`. GitHub impide aprobar un PR propio. Los checks y las firmas
+  del primer ruleset se siguen exigiendo. No añadas la App a ninguna lista de bypass.
+- No exijas por separado `Factory / correctness`, `Factory / security` ni `Factory / tests`.
+  GitHub [evalúa la condición del job antes de expandir la matriz](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax),
+  así que esos checks no se crean en un PR ajeno a la fábrica y su merge quedaría bloqueado.
+  `Factory verdict` se ejecuta en todos los PR y exige las tres revisiones en `factory/*`.
+- Comprueba la configuración con `make factory-preflight`. Sin token revisa la etiqueta,
+  las reglas de `main` y los entornos. Con un token de solo lectura en `GH_TOKEN` revisa
+  también variables, nombres de secretos y listas de bypass. Ese token necesita lectura
+  de Environments, Rulesets, Secrets y Variables. El comando falla mientras quede
+  algo incorrecto o sin verificar, y no muestra el token ni el valor de ningún secreto.
+- Define la variable de repositorio `FACTORY_ENABLED` con el valor `true` después de
+  probar esos controles. Los agentes no tienen una acción de merge ni credenciales para
+  AWS. Una revisión automática favorable tampoco autoriza una publicación.
+
+## Medición del trabajo
+
+`make factory-metrics` consulta GitHub en modo de lectura. Usa el remoto `origin` y,
+si existen, las variables locales `GH_TOKEN` y `FACTORY_BOT`. La salida JSON incluye
+el tamaño de cada muestra. Los valores sin denominador se muestran como `null`.
+
+| Indicador | Cálculo |
+|---|---|
+| Participación | Entre los últimos 20 PR creados, porcentaje abierto por un bot con rama interna y la huella de la fábrica. `FACTORY_BOT` limita la muestra al bot indicado. |
+| Aprobación sin retrabajo | Entre los PR de fábrica integrados, porcentaje con un único commit, aprobación humana y ninguna solicitud de cambios o revisión descartada. Es una aproximación. |
+| Tiempo de entrega | Mediana de horas entre la creación del issue y el merge de los PR de fábrica de la muestra. |
+| Fallos del constructor | Entre las últimas 100 ejecuciones por issue, proporción de fallos y tiempos agotados sobre éxitos, fallos y tiempos agotados. |
+| Tokens por PR integrado | Media de tokens de entrada, salida y caché del constructor y sus revisiones, incluidos los reintentos registrados. No representa un importe en dinero. |
+
+Si faltan anotaciones `Factory usage`, hay una página incompleta o se agota el límite
+de 60 consultas, revisa `pr_con_evidencia_incompleta`. El comando conserva las medidas
+disponibles y termina con error. No publica comentarios ni modifica la configuración.
 
 ## Pruebas locales
 
-```bash
-make test-products
-(cd gitops && poetry run python -I ../scripts/factory/check_gates.py --root ..)
-(cd gitops && poetry run python -m pytest tests/test_factory_*.py -q)
-```
+Usa `make test-factory` para probar solo los controles y `make factory-cycle` para
+incluir el ensayo del producto.
 
 Estas pruebas simulan las respuestas de los proveedores y comprueban permisos,
 huellas, restricciones de edición, informes y fallos del proveedor. El control estático

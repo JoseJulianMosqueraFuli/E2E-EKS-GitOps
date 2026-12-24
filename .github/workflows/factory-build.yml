@@ -40,6 +40,8 @@ jobs:
     needs: propose
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      tree: ${{ steps.materialize.outputs.tree }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -52,12 +54,14 @@ jobs:
           version: "2.5.1"
       - run: cd ml-platform && poetry install -E dev
       - name: Validate scope and apply proposed edits
+        id: materialize
         env:
           PROPOSAL: ${{ needs.propose.outputs.proposal }}
         run: |
           python -m scripts.factory.flow materialize
           git add -- products/pump-leak/model.yaml ml-platform/src/models ml-platform/src/data
           git diff --cached --check
+          echo "tree=$(git write-tree)" >> "$GITHUB_OUTPUT"
       - name: Run both verification targets without deployment credentials
         run: |
           make validate-python
@@ -83,11 +87,18 @@ jobs:
           ISSUE: ${{ github.event.issue.number }}
           FACTORY_ISSUE: ${{ runner.temp }}/spec.json
           PROPOSAL: ${{ needs.propose.outputs.proposal }}
+          VERIFIED_TREE: ${{ needs.verify.outputs.tree }}
         run: |
           gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE" > "$FACTORY_ISSUE"
           python3 -m scripts.factory.flow prepare-publication
           git add -- products/pump-leak/model.yaml ml-platform/src/models ml-platform/src/data
           git diff --cached --check
+          test "$(git write-tree)" = "$VERIFIED_TREE"
+          git diff --cached --name-only --no-renames | while read -r FILE; do
+            jq -n --arg path "$FILE" --arg mode "$(git ls-files -s -- "$FILE" | cut -d ' ' -f 1)" \
+              --rawfile content <(git show ":$FILE") '{$path, $mode, type: "blob", $content}'
+          done | jq -s --arg base "$(git rev-parse 'HEAD^{tree}')" '{base_tree: $base, tree: .}' \
+            > "$RUNNER_TEMP/tree.json"
       - id: app
         uses: actions/create-github-app-token@v3
         with:
@@ -106,11 +117,15 @@ jobs:
         run: |
           test "$BOT" = "$EXPECTED_BOT"
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$BASE" --jq .sha)" = "$GITHUB_SHA"
-          git config user.name "$BOT"
-          git config user.email "$BOT@users.noreply.github.com"
-          git commit -m "feat(factory): implement issue #$ISSUE"
-          gh auth setup-git
-          git push origin "HEAD:refs/heads/$BRANCH"
+          TREE=$(gh api "repos/$GITHUB_REPOSITORY/git/trees" --input "$RUNNER_TEMP/tree.json" --jq .sha)
+          test "$TREE" = "$(git write-tree)"
+          COMMIT=$(gh api "repos/$GITHUB_REPOSITORY/git/commits" \
+            -f message="feat(factory): implement issue #$ISSUE" \
+            -f tree="$TREE" -f "parents[]=$GITHUB_SHA" --jq '.sha + " " + .verification.reason')
+          echo "commit=$COMMIT"
+          test "${COMMIT#* }" = valid
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" \
+            -f ref="refs/heads/$BRANCH" -f sha="${COMMIT% *}" --silent
           gh pr create --draft --base "$BASE" --head "$BRANCH" \
             --title "Factory issue #$ISSUE" \
             --body "Closes #$ISSUE. Verified by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. Human review required."

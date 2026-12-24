@@ -57,8 +57,9 @@ existing dev root.
 `workload_identity` modules and the Glue catalog, whose crawlers run on a daily schedule and would bill
 between windows. With `false` only KMS, S3, ECR and the ECR publisher remain.
 `scripts/aws-window.sh` drives the cycle: `foundation` before the first window, `up` and `down` around
-each window, and `report` for billable leftovers. Without `--execute` (`EXECUTE=1` in `make`) it only
-prints the steps. Staging and prod keep their single root: they are long-lived by design.
+each window, and `report` for billable leftovers. Without `--execute` (`EXECUTE=1` in `make`),
+the three lifecycle commands only print the steps. The explicit report always performs live reads.
+Staging and prod keep their single root because they are long-lived by design.
 
 **Consequences.** Images are published once, before a window, and `down` does not touch buckets or ECR.
 Between windows the state, the KMS key, the buckets and ECR stay in the account; that monthly cost
@@ -75,15 +76,57 @@ reuse the same KMS key.
   MLflow secret retrieval. Trust policies match an exact namespace, service account and STS audience.
   Argo has no ECR permissions: deployments move the `@champion` alias instead of building images.
   `scripts/setup-mlops-stack.sh` creates no IAM roles; it stops if one of these is missing.
-- `ecr-publisher` trusts only the configured repository and GitHub environment. Dev can create the
-  account-wide GitHub OIDC provider; set `github_oidc_provider_arn` when one already exists.
-- `.github/workflows/publish-ecr.yml` is manual and publishes the initial **dev** images with semantic
-  and commit tags. Configure `AWS_ROLE_ARN` and `AWS_REGION` in the protected GitHub `dev` environment.
-  Run it with the platform version used by the overlays. Promotion of the same digest into staging/prod
-  repositories is tracked separately; rebuilding an image is not promotion.
+- The [ECR publisher](../../infra/modules/ecr-publisher/main.tf) trusts the configured GitHub
+  repository, its environment and the `main` branch. Only dev publishes initial images. Promotion
+  of the same digest to staging and prod is tracked in #65.
 
 None of these resources are created by validation. Secrets Manager database/gateway values must also
 exist before External Secrets can populate the Kubernetes Secrets.
+
+### Prepare ECR publication through OIDC
+
+1. In GitHub **Settings → Environments**, create `dev` and allow deployments only from the branch
+   `main`. Keep this separate from [terraform-plan-dev](../terraform-ci.md). The planning role has
+   no ECR permissions. Configure the environment before dispatching the publisher.
+2. Verify that the [repository OIDC settings](https://api.github.com/repos/JoseJulianMosqueraFuli/E2E-EKS-GitOps/actions/oidc/customization/sub)
+   use the prefix `repo:JoseJulianMosqueraFuli/E2E-EKS-GitOps`. The shared role checks
+   `aud=sts.amazonaws.com`, `sub=repo:<owner>/<repository>:environment:<environment>` and
+   [`ref=refs/heads/main`](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_iam-condition-keys.html)
+   with exact matches. A [custom or immutable subject](https://docs.github.com/en/actions/reference/security/oidc)
+   requires updating the trust policy before publishing.
+3. During the approved AWS setup, check for the account's GitHub provider first. If it already
+   exists, set `github_oidc_provider_arn` in the ignored Terraform variables before the first dev
+   plan. It must belong to the same account and use `token.actions.githubusercontent.com` with
+   audience `sts.amazonaws.com`. Otherwise dev creates it once. Staging and prod reuse it.
+4. After the dev foundation exists, set the `dev` environment variables `AWS_ROLE_ARN` from
+   `ecr_publisher_role_arn` and `AWS_REGION` from `platform_config.AWS_REGION`. The publisher can
+   obtain an ECR token and pull or push images only in the trainer, MLflow server and monitoring
+   repositories. Dispatch the [publisher](../../.github/workflows/publish-ecr.yml) from `main`
+   with the version used by the overlays. Verify the first publication and the retry below.
+
+### Retrying a dev ECR publication
+
+The manual [publisher](../../.github/workflows/publish-ecr.yml) checks the version and
+`sha-<commit>` tags in all three repositories. The [release script](../../gitops/scripts/publish_ecr.py)
+uses `BatchGetImage` with the existing OIDC role. Only `ImageNotFound` counts as a missing tag.
+An existing image is pulled by digest. Trainer and monitoring must match the Git revision.
+The MLflow server can be shared across platform releases when its version and the fingerprint
+of `Dockerfile.mlflow-server` and `src/pipelines/mlflow_bootstrap.py` match.
+
+All three images pass through Trivy, including reused images. Before writing, the publisher checks
+the resolved digests again. New images are pushed under their commit tag. The missing alias is
+created from the [same manifest](https://docs.aws.amazon.com/AmazonECR/latest/userguide/image-retag.html)
+with `PutImage`. Both tags must resolve to the same digest. The job logs that digest for each image.
+
+If a publication stops partway through, retry the same Git commit and platform version. Publication
+across repositories is not atomic. A completed retry writes nothing when all six tags match.
+Conflicting tags or missing provenance labels stop publication. Use a new platform version for
+trainer or monitoring changes. A changed MLflow build requires a new immutable server version
+aligned with its lock and manifests. Bumping only the platform version cannot replace that image.
+
+Run `make test-dev-window` at the repository root to exercise publication, window previews and
+bootstrap checks offline. The tests simulate Docker, ECR, Terraform and kubectl. Real OIDC access
+and registry behavior remain to be verified.
 
 ## Bootstrap sequence
 
@@ -98,8 +141,15 @@ After the cloud configuration is reviewed and applied by the operator:
 4. Run `FLUX_CONFIG_FILE=gitops/platform/flux.env ENVIRONMENT=dev gitops/scripts/install-gitops-controllers.sh reconcile`.
    Flux reads `platform-runtime-config` for addons, networking and security. Each resource tree has one
    owner; child Flux Kustomizations reconcile actual `gitops/infrastructure/...` paths.
-5. Register the environment cluster in ArgoCD, publish dev images and verify application health before
-   starting a fault.
+5. With the images and secrets available, run
+   `ENVIRONMENT=dev gitops/scripts/install-gitops-controllers.sh applications`.
+   Dev waits for the four Flux layers and checks that `gp3` exists before enabling the five
+   applications on the local cluster. Verify application health separately before starting a fault.
+
+Preview the three lifecycle commands offline with
+`make window-foundation window-up window-down EXECUTE=0`. The preview uses the default cluster
+name and prints the cleanup and reporting steps. The separate `make window-report` target
+queries Terraform and AWS even when `EXECUTE` is unset.
 
 In dev, `make window-up EXECUTE=1` runs these steps: it applies with `cluster_enabled=true`, writes
 `aws.env` and `flux.env` from the Terraform outputs (keeping capacity values from an existing
@@ -114,20 +164,34 @@ even when the application step fails. If the cluster does not answer, it skips t
 still tears down the cluster, so billing stops. `.github/workflows/e2e-kind-bootstrap.yml`
 rehearses the Flux layers and the ArgoCD application generation on kind (backlog #101).
 
-This sequence has not run yet. The static audit of 2026-11-11 found blockers in it: dev follows a
-`develop` branch that does not exist on origin (backlog #84); the ArgoCD Ingress keeps unresolved
-`${...}` values, which stops step 2 and the Flux `infrastructure-controllers` layer (#85); and no command
-or manifest performs the cluster registration in step 5 (#86). The applications then need a `gp3`
-StorageClass (#87, declared in `addons/storage-classes` since 2026-11-12), no Prometheus Operator kinds (#88), an S3 policy that accepts uploads without the SSE
-header (#89) and one owner for the `mlflow` NetworkPolicies (#90).
+Dev follows `main` and excludes the optional ArgoCD Ingress. The bootstrap overlay selects
+`https://kubernetes.default.svc`. The [kind rehearsal](https://github.com/JoseJulianMosqueraFuli/E2E-EKS-GitOps/actions/runs/50425607480)
+checked layer readiness and application rendering. EKS access, S3 uploads and communication
+under enforced NetworkPolicies still require a dev window.
 
-The Terraform roots declare an unconfigured S3 backend. Local checks use `init -backend=false`.
-`scripts/bootstrap-terraform-backend.sh <env> "$AWS_REGION"` creates an account/region-specific state
-bucket and writes the ignored `infra/environments/<env>/backend.hcl`. It configures versioning, SSE-KMS,
-public-access blocking and a TLS-only policy. State locking uses S3 lock files (`use_lockfile = true`,
-Terraform 1.11 or later); there is no DynamoDB lock table. It does not initialize Terraform or
-migrate state. Review the file, then initialize explicitly; use `-migrate-state` only after reviewing an
-existing-state migration. HIGH-001 stays open until that operational step succeeds.
+### Terraform state
+
+All four roots use a partial S3 backend. Run `make backend-preview ENV=dev` to inspect the settings
+offline. Missing `AWS_ACCOUNT_ID` and `AWS_REGION` appear as placeholders. The preview writes no
+files. Local validation uses `init -backend=false`.
+
+For the first approved deployment, the operator exports the expected `AWS_ACCOUNT_ID` and
+`AWS_REGION`, checks that Terraform's `aws_region` matches, and authenticates the AWS CLI.
+Run `bash scripts/bootstrap-terraform-backend.sh dev "$AWS_REGION" --execute` with AWS CLI and
+`jq` available. Replace `dev` with the intended root. The script checks the session account and
+only attempts bucket creation after a 404. Review access errors, unexpected regions, explicit KMS
+keys or differing policies before retrying. It preserves conflicting local configuration.
+
+The bucket uses versioning, public access blocking and a TLS-only policy. The generated
+`infra/environments/<env>/backend.hcl` restricts the account, selects the AWS managed S3 KMS key
+and enables [S3 lock files](https://developer.hashicorp.com/terraform/language/backend/s3).
+The Terraform operator needs read/write access to the state, list access to its prefix and
+read/write/delete access to the `.tflock` object. The ECR publisher has no state permissions.
+
+Review the ignored file before running `make init ENV=dev` for a new deployment. For existing state,
+back it up and review migration separately before using `-migrate-state`. Neither the bootstrap nor
+`make clean` deletes local state or backups. HIGH-001 remains open until remote initialization and
+locking have been verified in the account.
 
 ## Backup and recovery
 

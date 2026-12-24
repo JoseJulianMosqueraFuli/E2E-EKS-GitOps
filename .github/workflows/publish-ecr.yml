@@ -10,7 +10,7 @@ on:
         default: dev
         required: true
       platform_version:
-        description: New semantic version for the platform and monitoring images
+        description: Semantic version for a new release or a retry of the same commit
         type: string
         default: 0.1.5
         required: true
@@ -24,8 +24,9 @@ concurrency:
 
 jobs:
   publish:
+    if: github.ref == 'refs/heads/main' && inputs.environment == 'dev'
     runs-on: ubuntu-latest
-    environment: ${{ inputs.environment }}
+    environment: dev
     timeout-minutes: 45
     permissions:
       contents: read
@@ -33,15 +34,26 @@ jobs:
     env:
       PLATFORM_VERSION: ${{ inputs.platform_version }}
       DEPLOY_ENV: ${{ inputs.environment }}
+      MLFLOW_IMAGE: mlflow-server:3.18.0
     steps:
-      - uses: actions/checkout@v4
       - name: Validate release inputs
         env:
           ROLE: ${{ vars.AWS_ROLE_ARN }}
           REGION: ${{ vars.AWS_REGION }}
         run: |
-          test -n "$ROLE" && test -n "$REGION"
+          [[ "$ROLE" =~ ^arn:aws:iam::[0-9]{12}:role/mlops-dev-ecr-publisher$ && "$ROLE" != *:000000000000:* ]] || {
+            echo "::error::Set AWS_ROLE_ARN to the dev ecr_publisher_role_arn output."
+            exit 1
+          }
+          [[ "$REGION" =~ ^[a-z]{2}(-[a-z]+)+-[0-9]+$ ]] || {
+            echo "::error::Set AWS_REGION in the protected dev environment."
+            exit 1
+          }
+          test "$DEPLOY_ENV" = dev
           [[ "$PLATFORM_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: docker/setup-buildx-action@v4
       - name: Run image tests
         uses: docker/build-push-action@v6
@@ -51,13 +63,21 @@ jobs:
           target: test
           push: false
           cache-from: type=gha,scope=ml-platform-test
-      - uses: aws-actions/configure-aws-credentials@v4
+      - uses: aws-actions/configure-aws-credentials@v6.3.0
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: ecr-dev-${{ github.run_id }}-${{ github.run_attempt }}
+          mask-aws-account-id: true
       - uses: aws-actions/amazon-ecr-login@v2
         id: ecr
+      - name: Check immutable tags and load existing images by digest
+        id: resolve
+        env:
+          REGISTRY: ${{ steps.ecr.outputs.registry }}
+        run: python3 gitops/scripts/publish_ecr.py prepare
       - name: Build platform
+        if: steps.resolve.outputs.trainer == 'build'
         uses: docker/build-push-action@v6
         with:
           context: ml-platform
@@ -65,25 +85,25 @@ jobs:
           target: runtime
           platforms: linux/amd64
           load: true
-          tags: |
-            ${{ steps.ecr.outputs.registry }}/mlops-${{ inputs.environment }}-trainer:${{ inputs.platform_version }}
-            ${{ steps.ecr.outputs.registry }}/mlops-${{ inputs.environment }}-trainer:sha-${{ github.sha }}
+          tags: ${{ steps.ecr.outputs.registry }}/mlops-${{ inputs.environment }}-trainer:sha-${{ github.sha }}
+          labels: org.opencontainers.image.revision=${{ github.sha }}
           build-args: |
             GIT_COMMIT=${{ github.sha }}
             IMAGE_REF=${{ steps.ecr.outputs.registry }}/mlops-${{ inputs.environment }}-trainer:sha-${{ github.sha }}
           cache-from: type=gha,scope=ml-platform-runtime
       - name: Build MLflow server
+        if: steps.resolve.outputs.mlflow == 'build'
         uses: docker/build-push-action@v6
         with:
           context: ml-platform
           file: ml-platform/Dockerfile.mlflow-server
           platforms: linux/amd64
           load: true
-          tags: |
-            ${{ steps.ecr.outputs.registry }}/mlops-${{ inputs.environment }}-mlflow-server:3.18.0
-            ${{ steps.ecr.outputs.registry }}/mlops-${{ inputs.environment }}-mlflow-server:sha-${{ github.sha }}
+          tags: ${{ steps.ecr.outputs.registry }}/mlops-${{ inputs.environment }}-mlflow-server:sha-${{ github.sha }}
+          labels: io.mlops.mlflow-inputs=${{ steps.resolve.outputs.mlflow_inputs }}
           cache-from: type=gha,scope=mlflow-server
       - name: Build monitoring
+        if: steps.resolve.outputs.monitoring == 'build'
         uses: docker/build-push-action@v6
         with:
           context: ml-platform
@@ -91,9 +111,8 @@ jobs:
           target: runtime
           platforms: linux/amd64
           load: true
-          tags: |
-            ${{ steps.ecr.outputs.registry }}/mlops-${{ inputs.environment }}-monitoring:${{ inputs.platform_version }}
-            ${{ steps.ecr.outputs.registry }}/mlops-${{ inputs.environment }}-monitoring:sha-${{ github.sha }}
+          tags: ${{ steps.ecr.outputs.registry }}/mlops-${{ inputs.environment }}-monitoring:sha-${{ github.sha }}
+          labels: org.opencontainers.image.revision=${{ github.sha }}
           cache-from: type=gha,scope=ml-monitoring
       - name: Scan platform image
         uses: aquasecurity/trivy-action@v0.36.0
@@ -124,8 +143,5 @@ jobs:
       - name: Push scanned images
         env:
           REGISTRY: ${{ steps.ecr.outputs.registry }}
-          SHA: ${{ github.sha }}
-        run: |
-          for image in "trainer:${PLATFORM_VERSION}" "trainer:sha-${SHA}" "mlflow-server:3.18.0" "mlflow-server:sha-${SHA}" "monitoring:${PLATFORM_VERSION}" "monitoring:sha-${SHA}"; do
-            docker push "${REGISTRY}/mlops-${DEPLOY_ENV}-${image}"
-          done
+          SCAN_PLAN: ${{ toJSON(steps.resolve.outputs) }}
+        run: python3 gitops/scripts/publish_ecr.py publish

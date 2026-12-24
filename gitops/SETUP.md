@@ -29,12 +29,12 @@ alone cannot detect these runtime failures.
 |---|---|---|
 | AWS foundation | Reviewed Terraform plan, active remote state, reachable EKS API, workload roles, secrets and published images | HIGH-001, HIGH-003, #48–#51, #55 |
 | Controller compatibility | Compatible pinned add-ons and ArgoCD; one owner for EBS CSI | #66, #67, #76 |
-| Git sources | Every configured branch exists; dev currently references `develop`, absent in the recorded audit | #84 |
-| ArgoCD endpoint | Resolve or remove the Ingress containing `${CERTIFICATE_ARN}` and `${DOMAIN_NAME}` before installing controllers | #85 |
-| Application scope | Register destination clusters and restrict the ApplicationSet to the intended environments and applications | #86 |
+| Git sources | Check that Flux and ArgoCD can reach the selected branch. Dev uses `main`. | #84 |
+| ArgoCD endpoint | Keep the optional Ingress disabled until DNS and TLS are configured. | #85 |
+| Application scope | Use the environment bootstrap overlay with its local cluster destination. | #86 |
 | Storage and APIs | Create `gp3`; install required APIs or remove unsupported `ServiceMonitor`/`PrometheusRule` resources | #87, #88 |
 | Data access | Correct the S3 upload policy and MLflow NetworkPolicies; verify access with the CNI enforcing policies | #89, #90, #59 |
-| Image publishing | Make repeated publication compatible with immutable ECR tags | #91 |
+| Image publishing | Verify [immutable tag retries](../docs/architecture/platform-runtime-config.md#retrying-a-dev-ecr-publication) with the dev publisher. | #91 |
 
 Gatekeeper manifests currently declare policies without installing the controller (#79). External
 Secrets, Kubeflow and monitoring still have AWS configuration gaps (#49). These components must not be
@@ -46,9 +46,9 @@ For bootstrap, install Git, Bash, Python 3, kubectl and the AWS CLI. Configure A
 for the intended EKS cluster, and network access to its API. The EKS endpoint is private by default.
 Kustomize is needed for the local rendering checks; Poetry manages the GitOps Python dependencies.
 
-| Terraform / Make `ENV` | GitOps overlay / Flux `ENVIRONMENT` | Configured Git branch | ArgoCD destination name |
+| Terraform / Make `ENV` | GitOps overlay / Flux `ENVIRONMENT` | Configured Git branch | EKS cluster |
 |---|---|---|---|
-| `dev` | `dev` | `develop` | `mlops-dev-cluster` |
+| `dev` | `dev` | `main` | `mlops-dev-cluster` |
 | `staging` | `staging` | `staging` | `mlops-staging-cluster` |
 | `prod` | `production` | `main` | `mlops-prod-cluster` |
 
@@ -103,7 +103,7 @@ The script installs the pinned Flux distribution, creates `argocd/platform-aws-c
 ArgoCD and its `platform-kustomize` plugin, and waits for controller rollouts. It checks the ArgoCD
 application controller as a StatefulSet. `AWS_CONFIG_FILE` can select a different local AWS env file.
 
-Supported actions are `install`, `flux`, `argocd`, `reconcile` and `verify`. Installing the controllers
+Supported actions are `install`, `flux`, `argocd`, `reconcile`, `applications` and `verify`. Installing the controllers
 does not configure Flux reconciliation, register destination clusters, or create the ApplicationSet.
 One ArgoCD installation currently supplies one AWS account and region to all applications through
 `platform-aws-config`; multiple accounts or regions require an extension to that contract.
@@ -118,26 +118,20 @@ FLUX_CONFIG_FILE=gitops/platform/flux.env ENVIRONMENT=dev \
 This creates `flux-system/platform-runtime-config`, applies the selected environment's Flux source
 and root Kustomization, and waits for their Ready conditions. Child Kustomizations then manage the
 controllers, security, add-ons and networking. Check the children explicitly in the verification step.
-`ENVIRONMENT` selects only the Flux tree; it does not filter ArgoCD's ApplicationSet.
 
-## 4. Register destinations and enable applications
+## 4. Enable applications for the selected environment
 
-First resolve #86: the AppProject and ApplicationSet refer to named destinations such as
-`mlops-dev-cluster`, but the installer does not register them. Choose and implement the cluster
-registration and application scope before applying the ApplicationSet.
-
-The committed ApplicationSet generates **11 applications across three environments**, with automated
-sync. It includes MLflow, Kubeflow, KServe, model-serving, monitoring, Argo Workflows, Feast, External
-Secrets, Gatekeeper, Istio and Chaos. GPU Operator is optional and is not in that list. Review
-[`mlops-applicationset.yaml`](applications/projects/mlops-applicationset.yaml) as the source of truth.
-
-After destination registration, branch selection, scope and dependencies are ready, apply the two
-reviewed resources explicitly:
+The installer selects the [bootstrap overlay](applications/bootstrap/) for `ENVIRONMENT`.
+Each overlay targets the local Kubernetes API. Dev enables MLflow, External Secrets, Argo
+Workflows, KServe and model serving. Confirm the target context before running this step.
 
 ```bash
-kubectl --context "$KUBE_CONTEXT" apply -f gitops/applications/projects/mlops-core.yaml
-kubectl --context "$KUBE_CONTEXT" apply -f gitops/applications/projects/mlops-applicationset.yaml
+ENVIRONMENT=dev gitops/scripts/install-gitops-controllers.sh applications
 ```
+
+In dev the installer waits up to 900 seconds per Flux layer and checks for the `gp3` StorageClass.
+Failure stops the command before it applies the AppProject and ApplicationSet. Staging and production
+retain their separate bootstrap contracts. Verify application health after the installer completes.
 
 The `projects/` directory also contains legacy Helm Applications pointing to an example repository
 (#69); applying the whole directory would include them. Keep application changes in Git and allow

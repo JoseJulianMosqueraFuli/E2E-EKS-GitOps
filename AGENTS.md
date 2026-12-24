@@ -71,6 +71,7 @@ Prioritize GitHub Actions for validation and E2E checks; running a local cluster
 
 ```bash
 # Infra
+make backend-preview ENV=dev
 make init ENV=dev && make plan ENV=dev && make apply ENV=dev
 make test-terraform-plan ENV=dev          # no AWS creds needed
 make test                                 # Terratest (needs AWS, costs $$)
@@ -144,7 +145,7 @@ These references replace per-tool rule files. MCP servers are read-only by polic
 
 - CRIT-004: ArgoCD `mlops-core` AppProject is restricted in current manifests (verified 2026-10-20); effective permissions in EKS still need verification.
 - HIGH-006 / HIGH-007 are corrected in code: monitoring and pipeline images are versioned; CI image builds and the full KServe path still need verification (#52/#53).
-- HIGH-001: Terraform S3 backend activation (account available; run `scripts/bootstrap-terraform-backend.sh <env> "$AWS_REGION"`).
+- HIGH-001: Terraform S3 backend activation. Preview with `make backend-preview ENV=dev`. The [activation procedure](docs/architecture/platform-runtime-config.md#terraform-state) is for the AWS operator.
 - HIGH-003 (reopened): the restricted `eks_nodes` security group is not attached to the nodes; attaching it needs a node egress decision. The `vpc-cni` add-on sets `enableNetworkPolicy` (since `b2f76b5`), so NetworkPolicies apply from the first deployment; enforcement still needs an EKS test (#59).
 - First-deploy blockers from the static audit of 2026-11-11 (#84–#91): dev Flux and ArgoCD follow a `develop` branch that does not exist on origin; the ArgoCD Ingress keeps unresolved `${...}` values; no cluster registration; `ServiceMonitor`/`PrometheusRule` without Prometheus Operator; an S3 bucket policy that denies uploads without the SSE header; `mlflow` NetworkPolicies that block the predictor; and a `publish-ecr.yml` that cannot run twice against immutable tags. The `gp3` StorageClass (#87) and the dev application scope (#99) are corrected in code since 2026-11-12.
 - Before the first AWS deployment: apply/configure the implemented ArgoCD renderer (#48), IRSA roles (#50), unique buckets (#51), ECR OIDC publisher (#55) and controller bootstrap (#61). Other app AWS contracts remain open (#49). Chaos and backup pass in kind CI (#54/#62, `991bcd3`); the serving E2E (#52) needs a green run, then EKS data probes (#63) and zone recovery (#64). Promotion of the same ECR digest is tracked in #65.

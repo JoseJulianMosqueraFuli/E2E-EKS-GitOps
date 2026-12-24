@@ -1,6 +1,6 @@
 # Makefile for MLOps Platform
 
-.PHONY: help init plan apply destroy test test-terraform-plan terraform-initial-plan test-unit test-integration clean \
+.PHONY: help backend-preview init plan apply destroy test test-terraform-plan terraform-initial-plan test-unit test-integration clean \
         mlops-install mlops-uninstall mlops-status mlops-mlflow-only mlops-monitoring-only mlops-core mlops-full \
         setup-github \
         platform-config terraform-fmt-check validate-terraform validate-kubernetes validate-platform-config validate-python validate-all \
@@ -16,6 +16,7 @@ REGION ?= us-east-1
 CI_PROVIDER ?= github
 MLOPS_TOOLS ?= mlflow,kubeflow,monitoring
 ML_PYTHON ?= poetry run python
+GITOPS_PYTHON ?= poetry run python
 NAME ?= pump-leak
 run-model serve-model: export NAME := $(NAME)
 
@@ -23,11 +24,15 @@ help: ## Show this help message
 	@echo 'Usage: make [target] [ENV=environment]'
 	@echo ''
 	@echo 'Infrastructure Targets:'
+	@echo '  backend-preview      Preview the S3 backend without AWS or file writes'
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z_-]+:.*?## / {printf "  %-20s %s\n", $$1, $$2}' $(MAKEFILE_LIST) | grep -E "(init|plan|apply|destroy|test|clean)"
 	@echo ''
 	@echo 'MLOps Targets:'
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z_-]+:.*?## / {printf "  %-20s %s\n", $$1, $$2}' $(MAKEFILE_LIST) | grep -E "mlops-"
 	@echo "  demo-factory, run-model, serve-model, test-products, inspect-demo, observe  Local model and evidence"
+	@echo "  test-factory, factory-cycle  Check the software factory and rehearse a maintenance issue locally"
+	@echo "  factory-preflight            Check GitHub activation with read-only requests"
+	@echo "  factory-metrics              Measure recent GitHub factory activity"
 	@echo ''
 	@echo 'CI/CD Targets:'
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z_-]+:.*?## / {printf "  %-20s %s\n", $$1, $$2}' $(MAKEFILE_LIST) | grep -E "(setup-|validate-)"
@@ -38,8 +43,12 @@ help: ## Show this help message
 	@echo '  MLOPS_TOOLS=$(MLOPS_TOOLS)  MLOps tools to deploy'
 
 # Infrastructure Targets
+backend-preview:
+	@bash scripts/bootstrap-terraform-backend.sh "$(ENV)"
+
 init: ## Initialize Terraform
-	cd infra/environments/$(ENV) && terraform init
+	@test -s infra/environments/$(ENV)/backend.hcl || { echo "Missing backend.hcl. Review make backend-preview ENV=$(ENV) first." >&2; exit 1; }
+	terraform -chdir=infra/environments/$(ENV) init -input=false -backend-config=backend.hcl
 
 plan: ## Plan Terraform changes
 	cd infra/environments/$(ENV) && terraform plan
@@ -67,7 +76,7 @@ test-unit: ## Run unit tests only (faster)
 	@echo "Running unit tests..."
 	cd ml-platform && MPLBACKEND=Agg $(ML_PYTHON) -m pytest tests/ -v
 
-.PHONY: demo-factory run-model serve-model test-products observe inspect-demo
+.PHONY: demo-factory run-model serve-model test-products observe inspect-demo factory-preflight test-factory factory-cycle factory-metrics
 demo-factory:
 	@cd ml-platform && PYTHONPATH=.. GIT_COMMIT=$$(git rev-parse HEAD) MLFLOW_ENABLE_TELEMETRY=false \
 		$(ML_PYTHON) -m scripts.factory.demo
@@ -87,6 +96,20 @@ test-products:
 observe:
 	@python3 -m scripts.factory.observe
 
+factory-preflight:
+	@python3 -m scripts.factory.preflight --repo "$$(git remote get-url origin)"
+
+factory-metrics:
+	@python3 -m scripts.factory.metrics --repo "$$(git remote get-url origin)"
+
+test-factory:
+	@cd gitops && $(GITOPS_PYTHON) -I ../scripts/factory/check_gates.py --root ..
+	@cd gitops && $(GITOPS_PYTHON) -m pytest tests/test_factory_*.py -q
+
+factory-cycle: test-factory test-products
+	@cd ml-platform && PYTHONPATH=.. GIT_COMMIT=$$(git rev-parse HEAD) MLFLOW_ENABLE_TELEMETRY=false \
+		$(ML_PYTHON) -m scripts.factory.cycle
+
 inspect-demo:
 	@cd ml-platform && $(ML_PYTHON) -m src.cli step inspect-pump --asset DEMO-01 \
 		--input ../products/pump-leak/requests.json --demo-index 1 --output .cache/products/demo.json
@@ -98,8 +121,6 @@ test-integration: ## Run integration tests
 
 clean: ## Clean temporary files
 	find . -name "*.tfplan" -delete
-	find . -name ".terraform" -type d -exec rm -rf {} +
-	find . -name "terraform.tfstate*" -delete
 	find . -name "__pycache__" -type d -exec rm -rf {} +
 	find . -name "*.pyc" -delete
 
@@ -240,7 +261,14 @@ restore-mlflow: ## Restore BACKUP_KEY from S3 into a separate empty RESTORE_DATA
 	ENV=$(ENV) BACKUP_KEY="$(BACKUP_KEY)" RESTORE_DATABASE="$(RESTORE_DATABASE)" bash scripts/mlflow-backup.sh restore
 
 # Dev test window (dry-run unless EXECUTE=1)
-.PHONY: window-foundation window-up window-down window-report
+.PHONY: test-dev-window window-foundation window-up window-down window-report
+
+test-dev-window: platform-config
+	cd gitops && $(GITOPS_PYTHON) -m pytest -q \
+		tests/test_backend_bootstrap.py tests/test_terraform_initial_plan.py \
+		tests/test_aws_window.py tests/test_gitops_bootstrap_scope.py tests/test_publish_ecr.py \
+		tests/test_aws_security_baseline.py::test_images_are_scanned_before_they_reach_ecr \
+		tests/test_platform_bootstrap.py::test_mlflow_server_matches_the_locked_client
 
 window-foundation: ## Keep only the persistent dev foundation: KMS, S3, ECR, ECR publisher
 	bash scripts/aws-window.sh foundation $(if $(filter 1,$(EXECUTE)),--execute)

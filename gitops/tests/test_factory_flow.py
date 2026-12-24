@@ -108,7 +108,11 @@ def test_rejects_symlink_before_read_or_write(root: Path, symlink_parent: bool) 
 @pytest.fixture
 def review(root: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[dict, Mock]:
     issue = root / "issue.json"
-    issue.write_text(json.dumps({"number": 7, "body": BODY}))
+    issue.write_text(
+        json.dumps(
+            {"number": 7, "body": BODY, "state": "open", "labels": [{"name": "factory:build"}]}
+        )
+    )
     monkeypatch.setenv("GITHUB_REPOSITORY", "owner/project")
     monkeypatch.setenv("FACTORY_ISSUE", str(issue))
     git = Mock(return_value=f"{MODEL}\n")
@@ -138,6 +142,18 @@ def test_reviewer_rejects_fork_with_matching_branch(root: Path, review: tuple) -
     git.assert_not_called()
 
 
+@pytest.mark.parametrize("withdrawal", [{"state": "closed"}, {"labels": []}])
+def test_reviewer_rejects_withdrawn_authorization(
+    root: Path, review: tuple, withdrawal: dict
+) -> None:
+    event, git = review
+    path = root / "issue.json"
+    path.write_text(json.dumps({**json.loads(path.read_text()), **withdrawal}))
+    with pytest.raises(ValueError, match="authorization"):
+        flow.review_context(root, event)
+    git.assert_not_called()
+
+
 def test_reviewer_checks_all_changed_paths_before_loading_diff(root: Path, review: tuple) -> None:
     event, git = review
     git.return_value = f"{MODEL}\n.github/workflows/ci.yml\n"
@@ -158,6 +174,38 @@ def test_reviewer_uses_the_same_revisions_for_both_diffs(root: Path, review: tup
         command = call.args[0]
         assert command[-1] == "a" * 40 + "..." + "b" * 40
         assert {"--no-ext-diff", "--no-textconv", "--no-renames"} <= set(command)
+
+
+@pytest.mark.parametrize(
+    ("outcome", "message"),
+    [((False, "blocked"), "Review blocked"), (flow.agent.AgentError("stopped"), "stopped")],
+)
+def test_review_cost_is_reported_even_when_the_review_does_not_pass(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    outcome: object,
+    message: str,
+) -> None:
+    (tmp_path / "event.json").write_text("{}")
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(tmp_path / "event.json"))
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary.md"))
+    monkeypatch.setattr(sys, "argv", ["flow", "security"])
+    monkeypatch.setattr(flow, "review_context", Mock(return_value={}))
+    monkeypatch.setattr(flow.agent, "USAGE", [])
+
+    def review(role: str, context: dict) -> tuple[bool, str]:
+        flow.agent.USAGE.append({"model": "m%1", "input_tokens": 10, "output_tokens": 5})
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(flow.agent, "review", review)
+    with pytest.raises((SystemExit, flow.agent.AgentError), match=message):
+        flow.main()
+    assert capsys.readouterr().out == (
+        "::notice title=Factory usage::security: model=m%251, input_tokens=10, output_tokens=5\n"
+    )
 
 
 @pytest.mark.parametrize(

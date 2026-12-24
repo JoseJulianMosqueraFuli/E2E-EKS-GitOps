@@ -56,6 +56,7 @@ statistics output to see the cases actually exercised.
 | MLflow manifests and secrets | `test_mlflow_argocd_deployment.py`, `test_platform_bootstrap.py` |
 | Terraform state bootstrap and initial plan isolation | `test_backend_bootstrap.py`, `test_terraform_initial_plan.py` |
 | AWS security declarations | `test_aws_security_baseline.py` |
+| Offline dev window, Flux readiness and ECR retry behavior | `test_aws_window.py`, `test_gitops_bootstrap_scope.py`, `test_publish_ecr.py` |
 | Model serving and Chaos safety | `test_model_serving.py`, `test_chaos_safety.py` |
 | Repository layout and shared agent configuration | `test_repository_structure.py`, `test_agent_config.py` |
 | Python versions and dependency/runtime contracts | `test_python_runtime_contract.py` |

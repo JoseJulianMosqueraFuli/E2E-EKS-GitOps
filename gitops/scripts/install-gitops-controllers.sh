@@ -53,6 +53,15 @@ verify_installation() {
   kc -n argocd rollout status statefulset/argocd-application-controller --timeout=60s
 }
 
+wait_for_dev_infrastructure() {
+  local layer
+  for layer in infrastructure-controllers infrastructure-security infrastructure-addons infrastructure-networking; do
+    echo "Waiting for Flux layer $layer"
+    kc -n flux-system wait --for=condition=Ready "kustomization/$layer" --timeout=900s
+  done
+  kc get storageclass gp3
+}
+
 case "${1:-install}" in
   install)
     install_flux
@@ -74,6 +83,9 @@ case "${1:-install}" in
     kc -n flux-system wait --for=condition=Ready kustomization/flux-system --timeout=900s
     ;;
   applications)
+    if [ "$ENVIRONMENT" = dev ]; then
+      wait_for_dev_infrastructure
+    fi
     verify_installation
     kc apply -k "$GITOPS_DIR/applications/bootstrap/$ENVIRONMENT"
     ;;

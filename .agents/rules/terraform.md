@@ -30,7 +30,7 @@ globs: **/*.tf, **/*.tfvars.example, infra/**
 
 ## State and safety
 
-- Roots declare an unconfigured S3 backend (`backend "s3" {}`). `scripts/bootstrap-terraform-backend.sh <env> "$AWS_REGION"` creates the state bucket and the ignored `backend.hcl`; HIGH-001 stays open until that runs against the account. Validation uses `init -backend=false`.
+- Roots declare an unconfigured S3 backend (`backend "s3" {}`). Use `make backend-preview ENV=dev` offline. The [operator procedure](../../docs/architecture/platform-runtime-config.md#terraform-state) requires explicit `--execute` to create the state bucket and the ignored `backend.hcl`. HIGH-001 stays open until remote initialization and locking are verified. Validation uses `init -backend=false`.
 - Never commit `*.tfstate`, `*.tfvars` (only `*.tfvars.example`), or plan files.
 - Use `lifecycle { prevent_destroy = true }` on stateful resources in prod (state buckets, KMS keys, RDS, artifact buckets).
 - Review every `plan` for unexpected `destroy` / `replace`; call them out explicitly when proposing changes.
@@ -40,7 +40,7 @@ globs: **/*.tf, **/*.tfvars.example, infra/**
 
 - Encryption with KMS on S3, EBS, EKS secrets, ECR, CloudWatch logs.
 - Private subnets for nodes; NAT per AZ in prod; VPC endpoints for S3/ECR/STS to cut NAT cost and exposure.
-- Security groups: no `0.0.0.0/0` ingress except on public load balancers on 443.
+- Security groups must deny ingress from the full IPv4 range except on port 443 of public load balancers.
 - Scan with `tflint`, `tfsec`/`trivy config` or `checkov` when available.
 
 ## Testing

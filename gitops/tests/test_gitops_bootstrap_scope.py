@@ -16,6 +16,12 @@ from .application_helpers import (
 ROOT = Path(__file__).resolve().parents[2]
 GITOPS = ROOT / "gitops"
 LOCAL_SERVER = "https://kubernetes.default.svc"
+DEV_LAYERS = (
+    "infrastructure-controllers",
+    "infrastructure-security",
+    "infrastructure-addons",
+    "infrastructure-networking",
+)
 
 
 def build(path: Path) -> list[dict]:
@@ -153,6 +159,8 @@ def fake_kubectl(tmp_path):
         "    stream.write(json.dumps(sys.argv[1:]) + '\\n')\n"
         "if os.environ.get('FAIL_ROLLOUT') and 'rollout' in sys.argv:\n"
         "    sys.exit(1)\n"
+        "if os.environ.get('FAIL_RESOURCE') in sys.argv:\n"
+        "    sys.exit(1)\n"
     )
     executable.chmod(0o755)
     log = tmp_path / "kubectl.jsonl"
@@ -180,6 +188,22 @@ def test_applications_action_applies_only_selected_bootstrap(fake_kubectl, envir
     )
     calls = [json.loads(line) for line in log.read_text().splitlines()]
     assert all(call[:2] == ["--context", "test-eks-context"] for call in calls)
+    checks = [
+        [
+            "-n",
+            "flux-system",
+            "wait",
+            "--for=condition=Ready",
+            f"kustomization/{layer}",
+            "--timeout=900s",
+        ]
+        for layer in DEV_LAYERS
+    ]
+    checks.append(["get", "storageclass", "gp3"])
+    assert [call[2:] for call in calls if "wait" in call or "get" in call] == (
+        checks if environment == "dev" else []
+    )
+    assert "apply" in calls[-1]
     assert [call for call in calls if "apply" in call] == [
         [
             "--context",
@@ -217,3 +241,19 @@ def test_applications_action_stops_before_apply_if_controllers_are_unhealthy(fak
     )
     assert result.returncode != 0
     assert not any("apply" in json.loads(line) for line in log.read_text().splitlines())
+
+
+@pytest.mark.parametrize("missing", [*(f"kustomization/{layer}" for layer in DEV_LAYERS), "gp3"])
+def test_applications_action_blocks_dev_if_infrastructure_is_not_ready(
+    fake_kubectl: tuple[dict[str, str], Path], missing: str
+) -> None:
+    variables, log = fake_kubectl
+    result = subprocess.run(
+        ["bash", str(GITOPS / "scripts/install-gitops-controllers.sh"), "applications"],
+        env={**variables, "ENVIRONMENT": "dev", "FAIL_RESOURCE": missing},
+        check=False,
+    )
+    calls = [json.loads(line) for line in log.read_text().splitlines()]
+    assert result.returncode != 0
+    assert missing in calls[-1]
+    assert not any("apply" in call for call in calls)
