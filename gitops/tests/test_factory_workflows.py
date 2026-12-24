@@ -48,6 +48,7 @@ def test_factory_issue_labels_and_verification_match_the_parser() -> None:
     assert "github.repository_owner" in jobs["propose"]["if"]
     assert "factory:build" in jobs["propose"]["if"]
     assert jobs["verify"]["needs"] == "propose"
+    assert jobs["verify"]["outputs"]["tree"] == "${{ steps.materialize.outputs.tree }}"
     verify = json.dumps(jobs["verify"])
     assert all(target in verify for target in targets)
     assert "secrets." not in verify and "environment" not in jobs["verify"]
@@ -64,6 +65,7 @@ def test_factory_issue_labels_and_verification_match_the_parser() -> None:
         ("valid", "", False, True),
         ("unsigned", "", False, False),
         ("valid", "altered", False, False),
+        ("valid", "different-verification", False, False),
         ("valid", "", True, False),
     ],
 )
@@ -112,7 +114,7 @@ def test_publisher_only_opens_a_pull_request_for_the_signed_verified_tree(
     ]
     (temp / "event.json").write_text(json.dumps({"issue": issue}))
     env |= {
-        "ALTERED": altered,
+        "ALTERED": altered if altered == "altered" else "",
         "BASE": "main",
         "BOT": "factory[bot]",
         "BRANCH": "factory/7-1-abc",
@@ -130,9 +132,28 @@ def test_publisher_only_opens_a_pull_request_for_the_signed_verified_tree(
         "RUNNER_TEMP": str(temp),
         "SIGNATURE": signature,
     }
-    publish = yaml.safe_load((WORKFLOWS / "factory-build.yml").read_text())["jobs"]["publish"]
+    jobs = yaml.safe_load((WORKFLOWS / "factory-build.yml").read_text())["jobs"]
+    verify = next(step for step in jobs["verify"]["steps"] if step.get("id") == "materialize")
+    env["GITHUB_OUTPUT"] = str(temp / "outputs")
+    subprocess.run(["bash", "-e", "-c", verify["run"]], cwd=repo, env=env, check=True, timeout=30)
+    env["VERIFIED_TREE"] = (temp / "outputs").read_text().strip().removeprefix("tree=")
+    if altered == "different-verification":
+        env["VERIFIED_TREE"] = "0" * 40
+    git("restore", "--staged", "--worktree", "--", model, module)
+    publish = jobs["publish"]
     prepare, submit = [step["run"] for step in publish["steps"] if "run" in step]
-    subprocess.run(["bash", "-e", "-c", prepare], cwd=repo, env=env, check=True, timeout=30)
+    assert (
+        next(
+            step["env"]["VERIFIED_TREE"] for step in publish["steps"] if step.get("run") == prepare
+        )
+        == "${{ needs.verify.outputs.tree }}"
+    )
+    prepared = subprocess.run(["bash", "-e", "-c", prepare], cwd=repo, env=env, timeout=30)
+    if altered == "different-verification":
+        assert prepared.returncode != 0
+        assert (temp / "calls").read_text().splitlines() == ["api repos/acme/pump/issues/7"]
+        return
+    prepared.check_returncode()
     result = subprocess.run(
         ["bash", "-e", "-c", submit],
         cwd=repo,

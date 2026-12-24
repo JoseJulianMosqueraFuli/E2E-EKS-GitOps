@@ -42,6 +42,13 @@ MAX_TOKENS = 16_000
 MAX_RESPONSE_BYTES = 1_000_000
 TIMEOUT_SECONDS = 240
 EARLY_STOPS = ("max_tokens", "refusal", "schema_enforcement_failed")
+TOKEN_FIELDS = (
+    "input_tokens",
+    "output_tokens",
+    "cache_creation_input_tokens",
+    "cache_read_input_tokens",
+)
+USAGE: list[dict[str, str | int]] = []
 
 
 class AgentError(RuntimeError):
@@ -124,6 +131,12 @@ def _call(context: dict, prompt: str, schema: dict) -> dict:
     if key.encode() in body:
         raise AgentError("Unsafe factory context")
     message = _message(body, key)
+    usage = message.get("usage")
+    if isinstance(usage, dict):
+        counts = {name: usage.get(name) for name in TOKEN_FIELDS}
+        USAGE.append(
+            {"model": model, **{k: v for k, v in counts.items() if type(v) is int and v >= 0}}
+        )
     reason = message.get("stop_reason")
     if reason != "end_turn":
         cause = reason if reason in EARLY_STOPS else "unknown"

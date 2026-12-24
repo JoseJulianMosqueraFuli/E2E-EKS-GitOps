@@ -55,6 +55,16 @@ jobs:
     name: Training, backup recovery and Chaos on kind
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    outputs:
+      stage: >-
+        ${{ steps.training.outcome == 'failure' && 'training' ||
+            steps.backup.outcome == 'failure' && 'backup' ||
+            steps.chaos.outcome == 'failure' && 'chaos' ||
+            steps.serving.outcome == 'failure' && 'serving' ||
+            steps.product.outcome == 'failure' && 'product' ||
+            steps.triage.outcome == 'failure' && 'triage' ||
+            steps.triage.outcome == 'success' && 'evidence' || 'setup' }}
+      pump: ${{ steps.product.outputs.stage }}
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -121,31 +131,37 @@ jobs:
           kind load docker-image "${registry}/mlops-dev-trainer:0.1.5" "${registry}/mlops-dev-mlflow-server:3.18.0" llama-runtime:b13409 --name mlops-e2e
 
       - name: Run end-to-end smoke test
+        id: training
         env:
           KUBE_CONTEXT: kind-mlops-e2e
         run: make e2e-kind-smoke
 
       - name: Verify PostgreSQL backup and restore
+        id: backup
         env:
           KUBE_CONTEXT: kind-mlops-e2e
         run: make e2e-kind-backup
 
       - name: Verify Litmus experiments and cancellation cleanup
+        id: chaos
         env:
           KUBE_CONTEXT: kind-mlops-e2e
         run: make e2e-kind-chaos
 
       - name: Verify model serving with KServe
+        id: serving
         env:
           KUBE_CONTEXT: kind-mlops-e2e
         run: make e2e-kind-serve
 
       - name: Verify pump-leak and its read-only observer
+        id: product
         env:
           KUBE_CONTEXT: kind-mlops-e2e
         run: make e2e-kind-product
 
       - name: Verify observer LLM triage and customer drafts on kind
+        id: triage
         env:
           KUBE_CONTEXT: kind-mlops-e2e
         run: make e2e-kind-triage
@@ -167,3 +183,38 @@ jobs:
           path: test-results/serving/
           retention-days: 14
           if-no-files-found: ignore
+
+  diagnose:
+    name: Factory / kind failure diagnosis
+    needs: smoke
+    if: failure()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Locate the failed check and its evidence
+        env:
+          STAGE: ${{ needs.smoke.outputs.stage }}
+          PUMP: ${{ needs.smoke.outputs.pump }}
+        run: |
+          case "$STAGE/$PUMP" in
+            training/*) finding="Entrenamiento. Compara la aprobación de cada ejecución y el registro en MLflow." ;;
+            backup/*) finding="Recuperación. Contrasta los registros antes y después de restaurar PostgreSQL." ;;
+            chaos/*) finding="Resiliencia. Revisa la cancelación y las comprobaciones en chaos-kind-evidence." ;;
+            serving/*) finding="KServe. Revisa el alias, la versión servida y el retorno a v2 en serving-kind-evidence." ;;
+            product/training) finding="Bomba, entrenamiento. Revisa la evaluación y el pod pump-training en pods.txt." ;;
+            product/serving) finding="Bomba, despliegue. Contrasta training.json y el estado del InferenceService." ;;
+            product/observer) finding="Bomba, observador. Revisa permisos de lectura y la condición Ready en observer.json." ;;
+            product/cycles) finding="Bomba, predicción. Revisa pump-cycles en pods.txt y las respuestas en cycles.json." ;;
+            product/*) finding="Bomba, verificación. Contrasta SHA, versiones y señales en serving-kind-evidence/pump-leak." ;;
+            triage/*) finding="Observador LLM. Revisa triage-status.json y los casos de prueba en serving-kind-evidence." ;;
+            evidence/*) finding="Evidencia. Revisa la carga de artefactos y el cierre del runner." ;;
+            setup/*) finding="Preparación. Revisa la construcción, el escaneo y la carga de imágenes en kind." ;;
+            *) finding="Etapa sin confirmar. Abre el primer paso fallido del trabajo de kind." ;;
+          esac
+          {
+            echo "## Diagnóstico del ensayo en kind"
+            echo "$finding"
+            echo
+            echo "El fallo del ensayo no demuestra una avería de la máquina. Los artefactos pueden estar incompletos."
+          } >> "$GITHUB_STEP_SUMMARY"

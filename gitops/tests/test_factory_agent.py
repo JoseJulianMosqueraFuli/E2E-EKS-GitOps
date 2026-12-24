@@ -54,6 +54,7 @@ def _schema(request: dict) -> dict:
 def api(monkeypatch: pytest.MonkeyPatch) -> Mock:
     monkeypatch.setenv("ANTHROPIC_API_KEY", "offline-test-only")
     monkeypatch.setenv("FACTORY_MODEL", "specific-model")
+    monkeypatch.setattr(agent, "USAGE", [])
     api = Mock()
     monkeypatch.setattr(agent, "HTTPSConnection", api)
     response = api.return_value.getresponse.return_value
@@ -197,6 +198,35 @@ def test_incomplete_answers_name_the_cause(api: Mock, reason: object, cause: str
     response.read.return_value = json.dumps(_response(PASS, stop_reason=reason)).encode()
     with pytest.raises(agent.AgentError, match=rf"\({cause}\)$"):
         agent.review("tests", DIFF)
+
+
+@pytest.mark.parametrize("reason", ["end_turn", "max_tokens"])
+def test_billed_tokens_are_recorded_even_for_an_unusable_answer(api: Mock, reason: str) -> None:
+    usage = {
+        "input_tokens": 1200,
+        "output_tokens": 340,
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": True,
+        "service_tier": "standard",
+        "server_tool_use": -1,
+    }
+    response = api.return_value.getresponse.return_value
+    response.read.return_value = json.dumps(
+        _response(PASS, stop_reason=reason, usage=usage)
+    ).encode()
+    if reason == "end_turn":
+        agent.review("tests", DIFF)
+    else:
+        with pytest.raises(agent.AgentError):
+            agent.review("tests", DIFF)
+    assert agent.USAGE == [
+        {
+            "model": "specific-model",
+            "input_tokens": 1200,
+            "output_tokens": 340,
+            "cache_creation_input_tokens": 0,
+        }
+    ]
 
 
 @pytest.mark.parametrize("variable", ["FACTORY_MODEL", "ANTHROPIC_API_KEY"])

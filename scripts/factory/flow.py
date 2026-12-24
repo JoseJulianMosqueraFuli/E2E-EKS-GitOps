@@ -61,8 +61,10 @@ def materialize(root: Path, spec: dict, edits: list[dict]) -> None:
     if not isinstance(edits, list) or not 1 <= len(edits) <= agent.MAX_EDITS:
         raise ValueError("Missing or excessive edits")
     for entry in edits:
-        if set(entry) != {"path", "old", "new"} or not all(
-            isinstance(v, str) and "\x00" not in v for v in entry.values()
+        if (
+            not isinstance(entry, dict)
+            or set(entry) != {"path", "old", "new"}
+            or not all(isinstance(v, str) and "\x00" not in v for v in entry.values())
         ):
             raise ValueError("Invalid edit")
         path, old, new = entry["path"], entry["old"], entry["new"]
@@ -108,6 +110,7 @@ def review_context(root: Path, event: dict) -> dict:
     body = issue["body"]
     if str(issue["number"]) != branch[1] or fingerprint(body) != branch[3]:
         raise ValueError("The issue changed after authorization")
+    check_authorization(issue, issue)
     spec = parse_spec(body)
     base, commit = pr["base"]["sha"], head["sha"]
     if not all(re.fullmatch("[a-f0-9]{40}", sha) for sha in (base, commit)):
@@ -115,10 +118,16 @@ def review_context(root: Path, event: dict) -> dict:
     command = ["git", "diff", "--no-ext-diff", "--no-textconv", "--no-renames"]
     revision = f"{base}...{commit}"
     changed = subprocess.check_output(command + ["--name-only", revision], text=True)
-    if not set(changed.splitlines()) <= set(spec["files"]):
+    if not changed.strip() or not set(changed.splitlines()) <= set(spec["files"]):
         raise ValueError("PR exceeds approved scope")
     diff = subprocess.check_output(command + [revision], text=True)
     return {**context(root, spec), "diff": diff}
+
+
+def report_usage(action: str) -> None:
+    for call in agent.USAGE:
+        counts = ", ".join(f"{name}={value}" for name, value in call.items())
+        print(f"::notice title=Factory usage::{action}: {counts}".replace("%", "%25"))
 
 
 def main() -> None:
@@ -127,6 +136,13 @@ def main() -> None:
         "action", choices=["propose", "materialize", "prepare-publication", *agent.REVIEWERS]
     )
     action = parser.parse_args().action
+    try:
+        run(action)
+    finally:
+        report_usage(action)
+
+
+def run(action: str) -> None:
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
     root = Path.cwd()
     if action in agent.REVIEWERS:

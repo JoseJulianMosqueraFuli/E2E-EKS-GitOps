@@ -14,6 +14,7 @@ stage=training
 diagnostics() {
   local rc=$?
   if (( rc != 0 )); then
+    printf 'stage=%s\n' "$stage" >> "$GITHUB_OUTPUT"
     echo "::error title=pump-leak failed during $stage::See serving-kind-evidence/pump-leak"
     kc get pods -A -l 'app.kubernetes.io/name in (pump-training,pump-cycles,pump-observer)' \
       -o 'custom-columns=POD:.metadata.name,PHASE:.status.phase,REASON:.status.reason,EXIT:.status.containerStatuses[*].state.terminated.exitCode,TERMINATED:.status.containerStatuses[*].state.terminated.reason,WAITING:.status.containerStatuses[*].state.waiting.reason' \

@@ -30,6 +30,9 @@ help: ## Show this help message
 	@echo 'MLOps Targets:'
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z_-]+:.*?## / {printf "  %-20s %s\n", $$1, $$2}' $(MAKEFILE_LIST) | grep -E "mlops-"
 	@echo "  demo-factory, run-model, serve-model, test-products, inspect-demo, observe  Local model and evidence"
+	@echo "  test-factory, factory-cycle  Check the software factory and rehearse a maintenance issue locally"
+	@echo "  factory-preflight            Check GitHub activation with read-only requests"
+	@echo "  factory-metrics              Measure recent GitHub factory activity"
 	@echo ''
 	@echo 'CI/CD Targets:'
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z_-]+:.*?## / {printf "  %-20s %s\n", $$1, $$2}' $(MAKEFILE_LIST) | grep -E "(setup-|validate-)"
@@ -73,7 +76,7 @@ test-unit: ## Run unit tests only (faster)
 	@echo "Running unit tests..."
 	cd ml-platform && MPLBACKEND=Agg $(ML_PYTHON) -m pytest tests/ -v
 
-.PHONY: demo-factory run-model serve-model test-products observe inspect-demo
+.PHONY: demo-factory run-model serve-model test-products observe inspect-demo factory-preflight test-factory factory-cycle factory-metrics
 demo-factory:
 	@cd ml-platform && PYTHONPATH=.. GIT_COMMIT=$$(git rev-parse HEAD) MLFLOW_ENABLE_TELEMETRY=false \
 		$(ML_PYTHON) -m scripts.factory.demo
@@ -92,6 +95,20 @@ test-products:
 
 observe:
 	@python3 -m scripts.factory.observe
+
+factory-preflight:
+	@python3 -m scripts.factory.preflight --repo "$$(git remote get-url origin)"
+
+factory-metrics:
+	@python3 -m scripts.factory.metrics --repo "$$(git remote get-url origin)"
+
+test-factory:
+	@cd gitops && $(GITOPS_PYTHON) -I ../scripts/factory/check_gates.py --root ..
+	@cd gitops && $(GITOPS_PYTHON) -m pytest tests/test_factory_*.py -q
+
+factory-cycle: test-factory test-products
+	@cd ml-platform && PYTHONPATH=.. GIT_COMMIT=$$(git rev-parse HEAD) MLFLOW_ENABLE_TELEMETRY=false \
+		$(ML_PYTHON) -m scripts.factory.cycle
 
 inspect-demo:
 	@cd ml-platform && $(ML_PYTHON) -m src.cli step inspect-pump --asset DEMO-01 \
